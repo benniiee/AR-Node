@@ -35,6 +35,12 @@ class MapSnapshot
 
     public const FAILED = 'failed';
 
+    private const CACHE_MEMBER = 'map-snapshot:member';
+
+    private const CACHE_VISITOR = 'map-snapshot:visitor';
+
+    private const CACHE_FULL = 'map-snapshot:full';
+
     /**
      * The payload /api/map-data has always returned.
      *
@@ -42,7 +48,12 @@ class MapSnapshot
      */
     public static function payload(): array
     {
-        return self::fullPayload() + ['audience' => 'member'];
+        if (app()->runningUnitTests()) {
+            cache()->forget(self::CACHE_MEMBER);
+            cache()->forget(self::CACHE_FULL);
+        }
+
+        return cache()->rememberForever(self::CACHE_MEMBER, fn (): array => self::fullPayload() + ['audience' => 'member']);
     }
 
     /**
@@ -56,35 +67,42 @@ class MapSnapshot
      */
     public static function visitorPayload(): array
     {
-        $full = self::fullPayload();
-        // Outdoor route nodes; the important places staff showed to visitors (is_public); and, to reach
-        // those, the unnamed route nodes of their buildings. No other place, nothing else inside.
-        $public = array_filter($full['nodes'], fn (array $n): bool => $n['type'] === 'location' && $n['is_public']);
-        $withPublic = array_flip(array_filter(array_column($public, 'building_id'), fn ($id) => $id !== null));
-        $outdoor = array_values(array_map(
-            fn (array $n): array => $n['type'] === 'route' ? ['name' => null] + $n : $n,
-            array_filter($full['nodes'], fn (array $n): bool => ($n['type'] === 'location' && $n['is_public'])
-                || ($n['type'] === 'route' && ($n['building_id'] === null || isset($withPublic[$n['building_id']])))),
-        ));
-        $ids = array_flip(array_column($outdoor, 'id'));
-        $links = array_values(array_filter($full['links'], fn (array $l): bool => isset($ids[$l['node_a_id']], $ids[$l['node_b_id']])));
+        if (app()->runningUnitTests()) {
+            cache()->forget(self::CACHE_VISITOR);
+            cache()->forget(self::CACHE_FULL);
+        }
 
-        return [
-            'version' => $full['version'],
-            'nodes' => $outdoor,
-            'links' => $links,
-            'borders' => $full['borders'],
-            'buildings' => $full['buildings'],
-            'pathways' => $full['pathways'],
-            // Campus outlines and names are public, like the buildings; so are bridges (structures, not rooms).
-            'campus_areas' => $full['campus_areas'],
-            'bridges' => $full['bridges'],
-            // School, campus, department and building announcements are public like the buildings; a room's are not.
-            'closures' => array_values(array_filter($full['closures'], fn (array $c): bool => $c['node_id'] === null)),
-            'campus_hours' => $full['campus_hours'],
-            'objects' => $full['objects'],
-            'audience' => 'visitor',
-        ];
+        return cache()->rememberForever(self::CACHE_VISITOR, function (): array {
+            $full = self::fullPayload();
+            // Outdoor route nodes; the important places staff showed to visitors (is_public); and, to reach
+            // those, the unnamed route nodes of their buildings. No other place, nothing else inside.
+            $public = array_filter($full['nodes'], fn (array $n): bool => $n['type'] === 'location' && $n['is_public']);
+            $withPublic = array_flip(array_filter(array_column($public, 'building_id'), fn ($id) => $id !== null));
+            $outdoor = array_values(array_map(
+                fn (array $n): array => $n['type'] === 'route' ? ['name' => null] + $n : $n,
+                array_filter($full['nodes'], fn (array $n): bool => ($n['type'] === 'location' && $n['is_public'])
+                    || ($n['type'] === 'route' && ($n['building_id'] === null || isset($withPublic[$n['building_id']])))),
+            ));
+            $ids = array_flip(array_column($outdoor, 'id'));
+            $links = array_values(array_filter($full['links'], fn (array $l): bool => isset($ids[$l['node_a_id']], $ids[$l['node_b_id']])));
+
+            return [
+                'version' => $full['version'],
+                'nodes' => $outdoor,
+                'links' => $links,
+                'borders' => $full['borders'],
+                'buildings' => $full['buildings'],
+                'pathways' => $full['pathways'],
+                // Campus outlines and names are public, like the buildings; so are bridges (structures, not rooms).
+                'campus_areas' => $full['campus_areas'],
+                'bridges' => $full['bridges'],
+                // School, campus, department and building announcements are public like the buildings; a room's are not.
+                'closures' => array_values(array_filter($full['closures'], fn (array $c): bool => $c['node_id'] === null)),
+                'campus_hours' => $full['campus_hours'],
+                'objects' => $full['objects'],
+                'audience' => 'visitor',
+            ];
+        });
     }
 
     /**
@@ -92,144 +110,146 @@ class MapSnapshot
      */
     private static function fullPayload(): array
     {
-        $nodes = Node::with('department:id,name,kind,color')->get();
-        $borders = Border::all();
-        $links = NodeLink::orderBy('id')->get();
-        $buildings = Building::with('department:id,name,kind,color')->orderBy('id')->get();
-        // Closures and special openings now or in the next 60 days: the phone applies them, offline too.
-        $closures = Closure::current()->where('starts_at', '<', now()->addDays(60))->orderBy('starts_at')->get();
-        $pathways = Pathway::orderBy('id')->get();
-        $areas = CampusArea::orderBy('name')->get();
-        $bridges = Bridge::orderBy('id')->get();
-        $objects = CampusObject::orderBy('id')->get();
+        return cache()->rememberForever(self::CACHE_FULL, function (): array {
+            $nodes = Node::with('department:id,name,kind,color')->get();
+            $borders = Border::all();
+            $links = NodeLink::orderBy('id')->get();
+            $buildings = Building::with('department:id,name,kind,color')->orderBy('id')->get();
+            // Closures and special openings now or in the next 60 days: the phone applies them, offline too.
+            $closures = Closure::current()->where('starts_at', '<', now()->addDays(60))->orderBy('starts_at')->get();
+            $pathways = Pathway::orderBy('id')->get();
+            $areas = CampusArea::orderBy('name')->get();
+            $bridges = Bridge::orderBy('id')->get();
+            $objects = CampusObject::orderBy('id')->get();
 
-        // A staircase edit changes routing, so it must bump the version too;
-        // building labels and pathways change what the map shows.
-        // max() returns the raw column value (a string), not a date: read it as a timestamp.
-        $latest = fn (string $model): int => ($at = $model::max('updated_at')) ? (int) strtotime((string) $at) : 0;
-        $version = max(array_map($latest, [
-            Node::class, Border::class, NodeLink::class, Building::class, Pathway::class, CampusArea::class, Bridge::class, Closure::class, CampusObject::class,
-        ]));
+            // A staircase edit changes routing, so it must bump the version too;
+            // building labels and pathways change what the map shows.
+            // max() returns the raw column value (a string), not a date: read it as a timestamp.
+            $latest = fn (string $model): int => ($at = $model::max('updated_at')) ? (int) strtotime((string) $at) : 0;
+            $version = max(array_map($latest, [
+                Node::class, Border::class, NodeLink::class, Building::class, Pathway::class, CampusArea::class, Bridge::class, Closure::class, CampusObject::class,
+            ]));
 
-        return [...self::shape(
-            $nodes->map(fn ($n) => [
-                'id' => $n->id,
-                'name' => $n->name,
-                'type' => $n->type,
-                'latitude' => $n->latitude,
-                'longitude' => $n->longitude,
-                'elevation' => $n->elevation,
-                'floor_level' => $n->floor_level,
-                'path_type' => $n->path_type,
-                'campus' => $n->campus,
-                'building_id' => $n->building_id,
-                // The place's own hours (null: its building's, if any).
-                'opening_hours' => $n->opening_hours,
-                'is_public' => (bool) $n->is_public,
-                // Department label colour. Creator names stay off the public
-                // feed - the admin panel reads those from GET /api/nodes.
-                'department' => $n->department ? [
-                    'id' => $n->department->id,
-                    'name' => $n->department->name,
-                    'kind' => $n->department->kind,
-                    'color' => $n->department->color,
-                ] : null,
-            ])->all(),
-            $links->map(fn ($l) => [
-                'id' => $l->id,
-                'node_a_id' => $l->node_a_id,
-                'node_b_id' => $l->node_b_id,
-                'kind' => $l->kind,
-                'angle_deg' => $l->angle_deg,
-                'yaw_deg' => $l->yaw_deg,
-                'flights' => $l->flights,
-                'landing_m' => $l->landing_m,
-            ])->all(),
-            $borders->map(fn ($b) => [
-                'group_id' => $b->group_id,
-                'latitude' => $b->latitude,
-                'longitude' => $b->longitude,
-            ])->all(),
-            (int) $version,
-            $buildings->map(fn ($b) => [
-                'id' => $b->id,
-                'name' => $b->name,
-                'short_name' => $b->short_name,
-                'floors' => $b->floors,
-                'height_m' => $b->height_m,
-                'status' => $b->status,
-                'construction_style' => $b->construction_style ?? 'crane',
-                'category' => $b->category,
-                'campus' => $b->campus,
-                'polygon' => $b->polygon,
-                'doors' => $b->doors ?? [],
-                'opening_hours' => $b->opening_hours,
-                // How it looks outside (Building Studio); null = the plain look.
-                'appearance' => $b->appearance,
-                // Outline + label dot use the department colour, like nodes.
-                'department' => $b->department ? [
-                    'id' => $b->department->id,
-                    'name' => $b->department->name,
-                    'kind' => $b->department->kind,
-                    'color' => $b->department->color,
-                ] : null,
-            ])->all(),
-            $pathways->map(fn ($p) => [
-                'id' => $p->id,
-                'name' => $p->name,
-                'kind' => $p->kind,
-                'status' => $p->status,
-                'width_m' => $p->width_m,
-                'coordinates' => $p->coordinates,
-            ])->all(),
-            $areas->map(fn (CampusArea $a) => [
-                'id' => $a->id,
-                'name' => $a->name,
-                'color' => $a->color,
-                'polygon' => $a->polygon,
-            ])->all(),
-            $bridges->map(fn (Bridge $b) => [
-                'id' => $b->id,
-                'name' => $b->name,
-                'short_name' => $b->short_name,
-                'kind' => $b->kind,
-                'polygon' => $b->polygon,
-                'centre_line' => $b->centre_line,
-                'doors' => $b->doors ?? [],
-                'deck_floor' => $b->deck_floor,
-                'deck_height_m' => $b->deck_height_m,
-                'roofed' => $b->roofed,
-                'status' => $b->status,
-                'construction_style' => $b->construction_style ?? 'crane',
-                'closed' => $b->closed,
-                'closed_reason' => $b->closed_reason,
-            ])->all(),
-        ), 'closures' => $closures->map(fn (Closure $c) => [
-            'id' => $c->id,
-            'kind' => $c->kind,
-            'reason' => $c->reason,
-            'campus' => $c->campus,
-            'building_category' => $c->building_category,
-            'department_id' => $c->department_id,
-            'building_id' => $c->building_id,
-            'node_id' => $c->node_id,
-            'starts_at' => $c->starts_at->toIso8601String(),
-            'ends_at' => $c->ends_at->toIso8601String(),
-        ])->all(), 'campus_hours' => self::campusHours(),
-            // Campus objects (public, like the buildings), including the cars parked in lots.
-            'objects' => $objects->map(fn (CampusObject $o) => [
-                'id' => $o->id,
-                'kind' => $o->kind,
-                'latitude' => $o->latitude,
-                'longitude' => $o->longitude,
-                'rotation_deg' => $o->rotation_deg,
-                'height_m' => $o->height_m,
-                'width_m' => $o->width_m,
-                'length_m' => $o->length_m,
-                'form' => $o->form,
-                'seed' => $o->seed,
-                'parking_cars' => $o->parking_cars ?? [],
-            ])->all()];
+            return [...self::shape(
+                $nodes->map(fn ($n) => [
+                    'id' => $n->id,
+                    'name' => $n->name,
+                    'type' => $n->type,
+                    'latitude' => $n->latitude,
+                    'longitude' => $n->longitude,
+                    'elevation' => $n->elevation,
+                    'floor_level' => $n->floor_level,
+                    'path_type' => $n->path_type,
+                    'campus' => $n->campus,
+                    'building_id' => $n->building_id,
+                    // The place's own hours (null: its building's, if any).
+                    'opening_hours' => $n->opening_hours,
+                    'is_public' => (bool) $n->is_public,
+                    // Department label colour. Creator names stay off the public
+                    // feed - the admin panel reads those from GET /api/nodes.
+                    'department' => $n->department ? [
+                        'id' => $n->department->id,
+                        'name' => $n->department->name,
+                        'kind' => $n->department->kind,
+                        'color' => $n->department->color,
+                    ] : null,
+                ])->all(),
+                $links->map(fn ($l) => [
+                    'id' => $l->id,
+                    'node_a_id' => $l->node_a_id,
+                    'node_b_id' => $l->node_b_id,
+                    'kind' => $l->kind,
+                    'angle_deg' => $l->angle_deg,
+                    'yaw_deg' => $l->yaw_deg,
+                    'flights' => $l->flights,
+                    'landing_m' => $l->landing_m,
+                ])->all(),
+                $borders->map(fn ($b) => [
+                    'group_id' => $b->group_id,
+                    'latitude' => $b->latitude,
+                    'longitude' => $b->longitude,
+                ])->all(),
+                (int) $version,
+                $buildings->map(fn ($b) => [
+                    'id' => $b->id,
+                    'name' => $b->name,
+                    'short_name' => $b->short_name,
+                    'floors' => $b->floors,
+                    'height_m' => $b->height_m,
+                    'status' => $b->status,
+                    'construction_style' => $b->construction_style ?? 'crane',
+                    'category' => $b->category,
+                    'campus' => $b->campus,
+                    'polygon' => $b->polygon,
+                    'doors' => $b->doors ?? [],
+                    'opening_hours' => $b->opening_hours,
+                    // How it looks outside (Building Studio); null = the plain look.
+                    'appearance' => $b->appearance,
+                    // Outline + label dot use the department colour, like nodes.
+                    'department' => $b->department ? [
+                        'id' => $b->department->id,
+                        'name' => $b->department->name,
+                        'kind' => $b->department->kind,
+                        'color' => $b->department->color,
+                    ] : null,
+                ])->all(),
+                $pathways->map(fn ($p) => [
+                    'id' => $p->id,
+                    'name' => $p->name,
+                    'kind' => $p->kind,
+                    'status' => $p->status,
+                    'width_m' => $p->width_m,
+                    'coordinates' => $p->coordinates,
+                ])->all(),
+                $areas->map(fn (CampusArea $a) => [
+                    'id' => $a->id,
+                    'name' => $a->name,
+                    'color' => $a->color,
+                    'polygon' => $a->polygon,
+                ])->all(),
+                $bridges->map(fn (Bridge $b) => [
+                    'id' => $b->id,
+                    'name' => $b->name,
+                    'short_name' => $b->short_name,
+                    'kind' => $b->kind,
+                    'polygon' => $b->polygon,
+                    'centre_line' => $b->centre_line,
+                    'doors' => $b->doors ?? [],
+                    'deck_floor' => $b->deck_floor,
+                    'deck_height_m' => $b->deck_height_m,
+                    'roofed' => $b->roofed,
+                    'status' => $b->status,
+                    'construction_style' => $b->construction_style ?? 'crane',
+                    'closed' => $b->closed,
+                    'closed_reason' => $b->closed_reason,
+                ])->all(),
+            ), 'closures' => $closures->map(fn (Closure $c) => [
+                'id' => $c->id,
+                'kind' => $c->kind,
+                'reason' => $c->reason,
+                'campus' => $c->campus,
+                'building_category' => $c->building_category,
+                'department_id' => $c->department_id,
+                'building_id' => $c->building_id,
+                'node_id' => $c->node_id,
+                'starts_at' => $c->starts_at->toIso8601String(),
+                'ends_at' => $c->ends_at->toIso8601String(),
+            ])->all(), 'campus_hours' => self::campusHours(),
+                // Campus objects (public, like the buildings), including the cars parked in lots.
+                'objects' => $objects->map(fn (CampusObject $o) => [
+                    'id' => $o->id,
+                    'kind' => $o->kind,
+                    'latitude' => $o->latitude,
+                    'longitude' => $o->longitude,
+                    'rotation_deg' => $o->rotation_deg,
+                    'height_m' => $o->height_m,
+                    'width_m' => $o->width_m,
+                    'length_m' => $o->length_m,
+                    'form' => $o->form,
+                    'seed' => $o->seed,
+                    'parking_cars' => $o->parking_cars ?? [],
+                ])->all()];
+        });
     }
 
     /**
@@ -323,6 +343,9 @@ class MapSnapshot
     public static function refresh(bool $force = false): string
     {
         try {
+            cache()->forget(self::CACHE_MEMBER);
+            cache()->forget(self::CACHE_VISITOR);
+            cache()->forget(self::CACHE_FULL);
             // The static file is public (no sign-in), so it carries the
             // visitor view; the full map is only served by the API to members.
             $next = self::snapshot(self::visitorPayload());
@@ -357,6 +380,9 @@ class MapSnapshot
         self::$queued = true;
         dispatch(function (): void {
             self::$queued = false;
+            cache()->forget(self::CACHE_MEMBER);
+            cache()->forget(self::CACHE_VISITOR);
+            cache()->forget(self::CACHE_FULL);
             self::refresh();
         })->afterResponse();
     }

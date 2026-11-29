@@ -99,7 +99,10 @@ class Bridge extends Model
      */
     public static function covers(float $lat, float $lng): bool
     {
-        return static::all(['polygon'])->contains(fn (self $b): bool => GeoPoints::contains($b->polygon ?? [], $lat, $lng));
+        return static::query()
+            ->whereJsonLength('polygon', '>', 2)
+            ->get(['polygon'])
+            ->contains(fn (self $b): bool => GeoPoints::contains($b->polygon ?? [], $lat, $lng));
     }
 
     /** A node outside every building, on a bridge. */

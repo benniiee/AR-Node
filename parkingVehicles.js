@@ -95,16 +95,19 @@ export function vehicleModel(type = 'sedan') {
         box(-half,half,0.75,1.02,-end+0.05,-end+0.15,'paint');
     }
     // Wheels, wheel-arch surrounds, alloy rim barrels and five visible spokes on each outer face.
+    const tireWidth = 0.22;
     for (const sign of [-1,1]) {
         for (const z of [-s.axle,s.axle]) {
-            const cx = sign*(half+0.015);
+            // The wheel center sits in the wheel arch. Only the outer sidewall
+            // protrudes past the body; this keeps the tire visually attached.
+            const cx = sign * (half - tireWidth / 2 + 0.03);
             const cy = s.wheel;
-            const outerX = cx+sign*0.13;
+            const outerX = sign * (half + 0.1);
             for (let i = 0; i < 16; i += 1) {
                 const a = i*Math.PI/8;
                 const b = (i+1)*Math.PI/8;
                 const at = (x,r,t) => [x,cy+Math.cos(t)*r,z+Math.sin(t)*r];
-                const tread = [at(cx-0.12,s.wheel,a),at(cx+0.12,s.wheel,a),at(cx+0.12,s.wheel,b),at(cx-0.12,s.wheel,b)];
+                const tread = [at(cx-tireWidth/2,s.wheel,a),at(cx+tireWidth/2,s.wheel,a),at(cx+tireWidth/2,s.wheel,b),at(cx-tireWidth/2,s.wheel,b)];
                 face(tread,'rubber');
                 const side = [at(outerX,s.wheel,a),at(outerX,s.wheel,b),at(outerX,s.wheel*0.61,b),at(outerX,s.wheel*0.61,a)];
                 face(sign > 0 ? side.reverse() : side,'rubber');
@@ -147,7 +150,8 @@ export function vehicleModel(type = 'sedan') {
         body: [...bodyLeft, ...bodyRight],
         cabin,
         windows,
-        wheels: [-s.axle, s.axle].flatMap((z) => [-1, 1].map((side) => ({ x: side * (half + 0.015), z, r: s.wheel * 0.88 }))),
+        wheels: [-s.axle, s.axle].flatMap((z) => [-1, 1].map((side) => ({ x: side * (half - tireWidth / 2 + 0.03), z, width: tireWidth, length: Math.max(0.46, s.wheel * 1.65) }))),
+        hubs: [-s.axle, s.axle].flatMap((z) => [-1, 1].map((side) => ({ x: side * (half - tireWidth / 2 + 0.03), z, width: 0.1, length: Math.max(0.18, s.wheel * 0.65) }))),
         headlights: [-1, 1].map((side) => ({ x: side * half * 0.6, z: end })),
         taillights: [-1, 1].map((side) => ({ x: side * half * 0.6, z: -end })),
         // A dark grille and pale headlights make the front direction obvious

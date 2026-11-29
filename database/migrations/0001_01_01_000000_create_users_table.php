@@ -17,8 +17,22 @@ return new class extends Migration
             $table->string('email')->unique();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
+            $table->string('role', 20)->default('faculty');
+            // Foreign keys are added by the department / course table migrations,
+            // after those referenced tables exist.
+            $table->unsignedBigInteger('department_id')->nullable();
+            $table->boolean('is_head')->default(true);
+            $table->string('student_number', 32)->nullable()->unique();
+            $table->string('first_name', 100)->nullable();
+            $table->string('last_name', 100)->nullable();
+            $table->unsignedBigInteger('course_id')->nullable();
+            $table->unsignedTinyInteger('year_level')->nullable();
+            $table->string('gender', 8)->nullable();
+            $table->boolean('must_change_password')->default(false);
             $table->rememberToken();
             $table->timestamps();
+            $table->index('department_id');
+            $table->index('course_id');
         });
 
         Schema::create('password_reset_tokens', function (Blueprint $table) {

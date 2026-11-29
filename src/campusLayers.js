@@ -1993,13 +1993,19 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
             for (const window of model.topView.windows) {
                 L.polygon(window.map((point) => project(point)), { color: '#152131', weight: 0.35, fillColor: model.colors.glass, fillOpacity: 0.98, interactive: false }).addTo(layer);
             }
-            const circle = (x, z, radius, color) => {
-                const points = Array.from({ length: 12 }, (_, i) => project([x + Math.cos(i * Math.PI / 6) * radius, z + Math.sin(i * Math.PI / 6) * radius]));
+            const wheelShape = (x, z, width, length, color) => {
+                // A tire is a short rounded rectangle in plan, not a detached
+                // circular dot. Its long axis follows the vehicle body.
+                const points = Array.from({ length: 12 }, (_, i) => {
+                    const a = i * Math.PI / 6;
+                    return project([x + Math.cos(a) * width / 2, z + Math.sin(a) * length / 2]);
+                });
                 L.polygon(points, { color, weight: 0.25, fillColor: color, fillOpacity: 1, interactive: false }).addTo(layer);
             };
-            for (const wheel of model.topView.wheels) circle(wheel.x, wheel.z, wheel.r, model.colors.rubber);
-            for (const light of model.topView.headlights) circle(light.x, light.z, 0.11, model.colors.headlight);
-            for (const light of model.topView.taillights) circle(light.x, light.z, 0.1, model.colors.taillight);
+            for (const wheel of model.topView.wheels) wheelShape(wheel.x, wheel.z, wheel.width, wheel.length, model.colors.rubber);
+            for (const hub of model.topView.hubs) wheelShape(hub.x, hub.z, hub.width, hub.length, model.colors.alloy);
+            for (const light of model.topView.headlights) wheelShape(light.x, light.z, 0.18, 0.12, model.colors.headlight);
+            for (const light of model.topView.taillights) wheelShape(light.x, light.z, 0.16, 0.1, model.colors.taillight);
             // Keep the paint underneath the cabin, glass, wheels and lights so
             // the flat map follows the same visual layer order as the 3D car.
         }

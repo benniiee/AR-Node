@@ -35,6 +35,9 @@ return new class extends Migration
             $table->string('user_agent')->nullable();
             $table->timestamp('created_at')->useCurrent()->index();
             $table->index(['role', 'created_at']);
+            $table->index(['course', 'created_at']);
+            $table->index('user_id');
+            $table->index('department_id');
         });
     }
 

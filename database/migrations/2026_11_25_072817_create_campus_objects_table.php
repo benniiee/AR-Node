@@ -30,6 +30,7 @@ return new class extends Migration
             $table->string('form', 16)->nullable();
             // Varies a tree's exact look (crown lumps, lean) so no two trees are identical.
             $table->unsignedInteger('seed')->default(1);
+            $table->json('parking_cars')->nullable();
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
             $table->index('kind');

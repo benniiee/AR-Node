@@ -29,12 +29,17 @@ return new class extends Migration
             $table->string('name');
             $table->string('short_name', 32)->nullable();
             $table->unsignedTinyInteger('floors')->default(1);
-            $table->unsignedTinyInteger('basement_floors')->default(0);
+            $table->decimal('height_m', 5, 1)->nullable();
             // existing | under_construction | planned
             $table->string('status', 20)->default('existing');
+            $table->string('construction_style', 32)->default('crane');
+            $table->string('category', 16)->default('school');
             $table->string('campus', 1)->default('A');
             // [{lat, lng}, ...] outer ring, first point not repeated at the end.
             $table->json('polygon');
+            $table->json('doors')->nullable();
+            $table->json('opening_hours')->nullable();
+            $table->json('appearance')->nullable();
             // osm = copied from a base-map footprint, custom = drawn by an admin.
             $table->string('source', 10)->default('custom');
             // Fingerprint of the OSM footprint it was copied from, so the admin
@@ -43,6 +48,12 @@ return new class extends Migration
             $table->foreignId('department_id')->nullable()->constrained()->nullOnDelete();
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
+            $table->index('department_id');
+            $table->index('created_by');
+        });
+
+        Schema::table('nodes', function (Blueprint $table): void {
+            $table->foreign('building_id')->references('id')->on('buildings')->nullOnDelete();
         });
     }
 

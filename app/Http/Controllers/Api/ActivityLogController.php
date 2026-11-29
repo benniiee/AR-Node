@@ -28,8 +28,10 @@ class ActivityLogController extends Controller
         $query = ActivityLog::with('department:id,name')->latest('id');
         if (! $user->isAdmin()) {
             // The codes of the courses their department owns (none without a department).
-            $courses = Course::where('department_id', $user->department_id ?? 0)->pluck('code');
-            $query->where('role', 'student')->whereIn('course', $courses);
+            $query->where('role', 'student')->whereIn(
+                'course',
+                Course::where('department_id', $user->department_id ?? 0)->select('code'),
+            );
         } elseif (($filters['role'] ?? null) === 'staff') {
             $query->whereIn('role', ['admin', 'faculty']);
         } elseif (! empty($filters['role'])) {

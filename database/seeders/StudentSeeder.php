@@ -34,8 +34,10 @@ class StudentSeeder extends Seeder
         }
 
         foreach (self::STUDENTS as $student) {
-            // The courses table starts with BSIT, CSM and BSN (create_courses_table).
-            $courseId = Course::firstOrCreate(['code' => $student['course']], ['name' => $student['course']])->id;
+            $courseId = Course::where('code', $student['course'])->value('id');
+            if ($courseId === null) {
+                continue;
+            }
             unset($student['course']);
             User::updateOrCreate(
                 ['student_number' => $student['student_number']],

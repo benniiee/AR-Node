@@ -124,7 +124,8 @@ class BridgeController extends Controller
      */
     private function endStairs(Bridge $bridge, array $end, array $other, string $campus, int $userId): ?NodeLink
     {
-        $nearest = fn (int $floor, array $at, float $within): ?Node => Node::where('type', 'route')->where('floor_level', $floor)->get()
+        $routeNodes = Node::where('type', 'route')->whereIn('floor_level', [0, $bridge->deck_floor])->get();
+        $nearest = fn (int $floor, array $at, float $within): ?Node => $routeNodes->where('floor_level', $floor)
             ->filter(fn (Node $n): bool => GeoPoints::distance($at, ['lat' => $n->latitude, 'lng' => $n->longitude]) <= $within)
             ->sortBy(fn (Node $n): float => GeoPoints::distance($at, ['lat' => $n->latitude, 'lng' => $n->longitude]))
             ->first();

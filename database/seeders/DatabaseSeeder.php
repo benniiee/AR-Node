@@ -27,7 +27,7 @@ class DatabaseSeeder extends Seeder
             ['email' => 'admin@campus.test'],
             ['name' => 'Admin', 'password' => Hash::make('password')]
         );
-        $admin->forceFill(['role' => 'admin', 'department_id' => null])->save();
+        $admin->forceFill(['role' => 'admin', 'department_id' => null, 'is_head' => true])->save();
 
         // Sample students (BSIT, CSM, BSN) for the Students tab.
         $this->call(StudentSeeder::class);

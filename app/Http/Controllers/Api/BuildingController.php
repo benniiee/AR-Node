@@ -152,29 +152,25 @@ class BuildingController extends Controller
         $moved = DB::transaction(function () use ($building, $shift, $handOver, &$transferred) {
             $building->save();
 
-            if ($handOver) {
-                // One by one, so model events fire as for any other node edit.
-                foreach ($building->nodes()->get() as $node) {
-                    if ($node->department_id === $building->department_id) {
-                        continue;
-                    }
-                    $node->department_id = $building->department_id;
-                    $node->save();
-                    $transferred++;
-                }
-            }
-
-            if (! $shift) {
+            if (! $handOver && ! $shift) {
                 return 0;
             }
 
-            // Each node saved individually so model events (map snapshot,
-            // updated_at for the map version) fire as for any other edit.
             $nodes = $building->nodes()->get();
             foreach ($nodes as $node) {
-                $node->latitude += (float) $shift['lat'];
-                $node->longitude += (float) $shift['lng'];
-                $node->save();
+                if ($handOver && $node->department_id !== $building->department_id) {
+                    $node->department_id = $building->department_id;
+                    $transferred++;
+                }
+                if ($shift) {
+                    $node->latitude += (float) $shift['lat'];
+                    $node->longitude += (float) $shift['lng'];
+                }
+                // Save once per affected node so model events and map versioning
+                // still behave as for ordinary node edits.
+                if ($node->isDirty()) {
+                    $node->save();
+                }
             }
 
             return $nodes->count();

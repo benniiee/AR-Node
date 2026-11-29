@@ -28,9 +28,13 @@ return new class extends Migration
             $table->foreignId('node_b_id')->constrained('nodes')->cascadeOnDelete();
             $table->string('kind', 16)->default('stairs');
             $table->decimal('angle_deg', 5, 2)->default(45);
+            $table->decimal('yaw_deg', 5, 2)->nullable();
+            $table->json('flights')->nullable();
+            $table->decimal('landing_m', 4, 2)->default(1.4);
             $table->timestamps();
 
             $table->unique(['node_a_id', 'node_b_id']);
+            $table->index('node_b_id');
         });
     }
 

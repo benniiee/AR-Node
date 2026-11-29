@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { C, RADIUS } from '../uiTokens';
 import { toLocalMeters, fromLocalMeters } from '../geo';
 import { floorOf, floorAria } from '../floors';
-import { buildingHeightM } from '../sunShadow';
+import { buildingHeightM, sunPosition } from '../sunShadow';
 import { doorFrames, DOOR_HEIGHT_M } from '../doors';
 import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry';
 import { makeLabel, disposeTree } from './StairPreview3D';
@@ -548,9 +548,12 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
 
             const legL = pivot(-0.1, 0.88);
             const legR = pivot(0.1, 0.88);
-            for (const leg of [legL, legR]) {
-                part(leg, new THREE.CapsuleGeometry(0.075, 0.72, 4, 10), pantsMat, 0, -0.44, 0);
-                part(leg, new THREE.BoxGeometry(0.1, 0.06, 0.2), bootMat, 0, -0.85, 0.035);
+            const shinL = pivot(0, -0.43, legL);
+            const shinR = pivot(0, -0.43, legR);
+            for (const [leg, shin] of [[legL, shinL], [legR, shinR]]) {
+                part(leg, new THREE.CapsuleGeometry(0.078, 0.38, 4, 10), pantsMat, 0, -0.22, 0);
+                part(shin, new THREE.CapsuleGeometry(0.07, 0.38, 4, 10), pantsMat, 0, -0.22, 0);
+                part(shin, new THREE.BoxGeometry(0.13, 0.07, 0.24), bootMat, 0, -0.46, 0.045);
             }
 
             part(torso, new THREE.CapsuleGeometry(0.17, 0.42, 4, 12), shirtMat, 0, 1.15, 0).scale.set(1, 1, 0.62);
@@ -564,8 +567,11 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
             const armL = pivot(-0.24, 1.38);
             const armR = pivot(0.24, 1.38);
             for (const [arm, side] of [[armL, -1], [armR, 1]]) {
-                part(arm, new THREE.CapsuleGeometry(0.055, 0.56, 4, 10), skin, side * 0.01, -0.28, 0).rotation.z = side * 0.12;
-                part(arm, new THREE.CapsuleGeometry(0.07, 0.14, 4, 10), shirtMat, side * 0.002, -0.06, 0).rotation.z = side * 0.12;
+                part(arm, new THREE.CapsuleGeometry(0.07, 0.16, 4, 10), shirtMat, side * 0.002, -0.08, 0).rotation.z = side * 0.12;
+                const elbow = pivot(0, -0.24, arm);
+                part(arm, new THREE.CapsuleGeometry(0.055, 0.32, 4, 10), skin, side * 0.01, -0.25, 0);
+                part(elbow, new THREE.CapsuleGeometry(0.05, 0.3, 4, 10), skin, 0, -0.2, 0);
+                part(elbow, new THREE.SphereGeometry(0.06, 10, 8), skin, 0, -0.39, 0.02);
             }
 
             const head = pivot(0, 1.49);
@@ -585,7 +591,8 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
                 part(armL, new THREE.BoxGeometry(0.13, 0.055, 0.085), m(0xd97706, 0.8), -0.01, -0.53, 0.06);
             }
 
-            body.userData.rig = { torso, legL, legR, armL, armR, head };
+            body.userData.rig = { torso, legL, legR, shinL, shinR, armL, armR, head,
+                elbowL: armL.children.find((child) => child.isGroup), elbowR: armR.children.find((child) => child.isGroup) };
             return body;
         };
 
@@ -695,7 +702,7 @@ export function animateCranes(root, timeSec) {
     if (hasWorkers) {
         for (const w of workers) {
             const t = timeSec + w.phase;
-            const { torso, legL, legR, armL, armR, head } = w.rig;
+            const { torso, legL, legR, shinL, shinR, armL, armR, head } = w.rig;
             if (w.action === 'walk' || w.action === 'carry') {
                 const raw = (Math.sin(t * w.speed) + 1) * 0.5;
                 const dir = Math.cos(t * w.speed) >= 0 ? 1 : -1;
@@ -708,6 +715,11 @@ export function animateCranes(root, timeSec) {
                 const stride = Math.sin(t * 5.2);
                 legL.rotation.x = stride * 0.55;
                 legR.rotation.x = -stride * 0.55;
+                if (shinL && shinR) {
+                    const knee = Math.max(0, Math.sin(t * 5.2 + Math.PI * 0.4)) * 0.5;
+                    shinL.rotation.x = knee * 0.65;
+                    shinR.rotation.x = Math.max(0, Math.sin(t * 5.2 + Math.PI + Math.PI * 0.4)) * 0.65;
+                }
                 torso.position.y = Math.abs(stride) * 0.04;
                 if (w.action === 'carry') {
                     armL.rotation.x = -1.15;
@@ -2311,13 +2323,20 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
             return undefined;
         }
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab;';
         host.appendChild(renderer.domElement);
         const scene = new THREE.Scene();
         scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-        const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+        const sun = new THREE.DirectionalLight(0xfff4df, 1.25);
+        sun.castShadow = true;
         sun.position.set(-20, 40, 25);
-        scene.add(sun);
+        sun.shadow.mapSize.set(1024, 1024);
+        Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 260 });
+        sun.shadow.bias = -0.0005;
+        sun.shadow.normalBias = 0.04;
+        scene.add(sun, sun.target);
         const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 3000);
         const group = new THREE.Group();
         scene.add(group);
@@ -2329,6 +2348,12 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
         };
         stateRef.current = s;
         const built = buildScene(group, { route, buildings, links, bridges, objects, nodes, look });
+        group.traverse((object) => {
+            if (!object.isMesh) return;
+            object.receiveShadow = true;
+            object.castShadow = Boolean(object.material?.isMeshStandardMaterial && !object.material.transparent);
+        });
+        sun.target.position.set(built.target.x, 0, built.target.z);
         s.target.copy(built.target);
         s.home.copy(built.target);
         s.base = built.radius * 2.6 + 10;

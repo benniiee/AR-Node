@@ -23,9 +23,10 @@ class MapDataController extends Controller
     {
         $member = $request->user('sanctum') !== null;
 
-        return response()
-            ->json($member ? MapSnapshot::payload() : MapSnapshot::visitorPayload())
-            // Two audiences behind one URL: caches must key on the token.
-            ->header('Vary', 'Authorization');
+        $response = response()->json($member ? MapSnapshot::payload() : MapSnapshot::visitorPayload());
+
+        return $member
+            ? $response->header('Cache-Control', 'private, no-store')
+            : $response->header('Cache-Control', 'public, max-age=60')->header('Vary', 'Authorization');
     }
 }

@@ -27,7 +27,8 @@ class RouteNodes
     {
         $existing = Node::where('type', 'route')
             ->where('floor_level', $floor)
-            ->get(['latitude', 'longitude'])
+            ->select(['latitude', 'longitude'])
+            ->get()
             ->map(fn (Node $n) => ['lat' => $n->latitude, 'lng' => $n->longitude])
             ->all();
 

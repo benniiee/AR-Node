@@ -21,6 +21,7 @@ return new class extends Migration
             $table->json('polygon');
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
+            $table->index('created_by');
         });
     }
 

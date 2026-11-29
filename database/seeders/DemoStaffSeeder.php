@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Building;
 use App\Models\Department;
+use App\Models\Node;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 
@@ -24,13 +25,13 @@ class DemoStaffSeeder extends Seeder
      * kind: 'college' (its buildings are school buildings) or 'office' (office buildings).
      * buildings: building names this department owns.
      *
-     * @var list<array{email: string, name: string, department: string, kind: string, color: string, buildings: list<string>}>
+     * @var list<array{email: string, name: string, department: string, kind: string, color: string, buildings: list<string>, places?: list<string>, head?: bool}>
      */
     public const STAFF = [
         // CCS: the Dean runs the building; the IT and CS office staff run the office the Dean assigns them.
         ['email' => 'ccs.dean@campus.test', 'name' => 'CCS Dean', 'department' => 'CCS', 'kind' => 'college', 'color' => '#2563eb', 'buildings' => ['College of Computing Studies']],
-        ['email' => 'ccs.it@campus.test', 'name' => 'CCS IT Office', 'department' => 'CCS', 'kind' => 'college', 'color' => '#2563eb', 'buildings' => [], 'head' => false],
-        ['email' => 'ccs.cs@campus.test', 'name' => 'CCS CS Office', 'department' => 'CCS', 'kind' => 'college', 'color' => '#2563eb', 'buildings' => [], 'head' => false],
+        ['email' => 'ccs.it@campus.test', 'name' => 'CCS IT Office', 'department' => 'CCS', 'kind' => 'college', 'color' => '#2563eb', 'buildings' => [], 'places' => ['IT Office'], 'head' => false],
+        ['email' => 'ccs.cs@campus.test', 'name' => 'CCS CS Office', 'department' => 'CCS', 'kind' => 'college', 'color' => '#2563eb', 'buildings' => [], 'places' => ['CS Office'], 'head' => false],
         ['email' => 'csm.staff@campus.test', 'name' => 'CSM Staff', 'department' => 'CSM', 'kind' => 'college', 'color' => '#16a34a', 'buildings' => ['College of Science and Mathematics']],
         ['email' => 'ccje@campus.test', 'name' => 'CCJE Staff', 'department' => 'CCJE', 'kind' => 'college', 'color' => '#7c3aed', 'buildings' => ['College of Criminology Justice Education']],
         ['email' => 'nursing@campus.test', 'name' => 'Nursing Staff', 'department' => 'Nursing', 'kind' => 'college', 'color' => '#db2777', 'buildings' => ['College of Nursing']],
@@ -81,6 +82,19 @@ class DemoStaffSeeder extends Seeder
                 'role' => 'faculty', 'department_id' => $department->id, 'is_head' => $staff['head'] ?? true,
                 'password' => 'password', 'must_change_password' => false,
             ])->save();
+
+            // Assign the office-staff accounts to the named places they run.
+            // The place must belong to the same department; this keeps a rerun
+            // from taking an office away from a real department assignment.
+            foreach ($staff['places'] ?? [] as $placeName) {
+                Node::where('name', $placeName)
+                    ->where('type', 'location')
+                    ->where(function ($query) use ($department): void {
+                        $query->where('department_id', $department->id)
+                            ->orWhereHas('building', fn ($building) => $building->where('department_id', $department->id));
+                    })
+                    ->update(['manager_id' => $user->id]);
+            }
         }
 
         User::where('email', self::ADMIN_EMAIL)->first()?->forceFill(['password' => 'password', 'must_change_password' => false])->save();

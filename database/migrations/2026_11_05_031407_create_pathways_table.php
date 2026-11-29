@@ -23,12 +23,14 @@ return new class extends Migration
             $table->string('kind', 16)->default('walkway');
             // existing | under_construction | planned
             $table->string('status', 20)->default('existing');
+            $table->decimal('width_m', 4, 1)->nullable();
             // [{lat, lng}, ...] in walking order.
             $table->json('coordinates');
             $table->string('source', 10)->default('custom');
             $table->string('osm_ref', 64)->nullable()->index();
             $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
+            $table->index('created_by');
         });
     }
 

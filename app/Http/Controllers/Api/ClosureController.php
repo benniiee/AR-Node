@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Building;
 use App\Models\Closure;
 use App\Models\Department;
-use App\Models\Node;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,7 +19,14 @@ use Illuminate\Validation\ValidationException;
  */
 class ClosureController extends Controller
 {
-    private const RELATIONS = ['department:id,name', 'building:id,name,short_name', 'node:id,name', 'creator:id,name'];
+    private const RELATIONS = [
+        'department:id,name',
+        'building:id,name,short_name,department_id',
+        'building.department:id,name',
+        'node:id,name,department_id,building_id,manager_id',
+        'node.building:id,department_id',
+        'creator:id,name',
+    ];
 
     /**
      * Current and upcoming ones (they are public on the map anyway), each saying whether the caller
@@ -101,6 +107,8 @@ class ClosureController extends Controller
 
     private function canManage(User $user, Closure $closure): bool
     {
+        $closure->loadMissing(self::RELATIONS);
+
         if ($user->isOfficeStaff()) {
             return $this->ownOffice($user, $closure);
         }
@@ -115,13 +123,14 @@ class ClosureController extends Controller
     private function runByOthers(User $user, Closure $closure): bool
     {
         return $closure->node_id !== null
-            && Node::whereKey($closure->node_id)->whereNotNull('manager_id')->where('manager_id', '!=', $user->id)->exists();
+            && $closure->node?->manager_id !== null
+            && $closure->node->manager_id !== $user->id;
     }
 
     /** A closure of one of the places this office staff member runs. */
     private function ownOffice(User $user, Closure $closure): bool
     {
-        return $closure->node_id !== null && Node::whereKey($closure->node_id)->where('manager_id', $user->id)->exists();
+        return $closure->node_id !== null && $closure->node?->manager_id === $user->id;
     }
 
     private function withinDepartment(User $user, Closure $closure): bool
@@ -131,13 +140,13 @@ class ClosureController extends Controller
             return $closure->department_id === $own;
         }
         if ($closure->building_id !== null) {
-            return Building::whereKey($closure->building_id)->where('department_id', $own)->exists();
+            return $closure->building?->department_id === $own;
         }
         if ($closure->node_id !== null) {
-            $node = Node::find($closure->node_id);
+            $node = $closure->node;
 
             return $node !== null && ($node->department_id === $own
-                || ($node->building_id !== null && Building::whereKey($node->building_id)->where('department_id', $own)->exists()));
+                || ($node->building_id !== null && $node->building?->department_id === $own));
         }
 
         return false;

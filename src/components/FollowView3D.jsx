@@ -4,6 +4,7 @@ import { C } from '../uiTokens';
 import { buildScene, person, ROUTE } from './RouteModel3D';
 import { floorOf } from '../floors';
 import { disposeTree } from './StairPreview3D';
+import { sunPosition } from '../sunShadow';
 
 // ── 3D follow view (the 3D screen's "3D" mode) ───────────────────────
 // A game-style view between the camera and the flat map: the campus in 3D
@@ -284,7 +285,15 @@ export default function FollowView3D({
             }
             if (s.pos) {
                 s.me.position.copy(s.pos);
-                sun.position.set(s.pos.x - 45, 90, s.pos.z + 55);
+                const solar = sunPosition(new Date(), 6.91, 122.07);
+                const az = solar.azimuthDeg * Math.PI / 180;
+                const alt = Math.max(8, solar.altitudeDeg) * Math.PI / 180;
+                const reach = 70;
+                sun.position.set(
+                    s.pos.x + Math.sin(az) * Math.cos(alt) * reach,
+                    s.pos.y + Math.sin(alt) * reach,
+                    s.pos.z - Math.cos(az) * Math.cos(alt) * reach,
+                );
                 sun.target.position.copy(s.pos);
                 s.me.rotation.y = s.yaw + Math.PI;
                 // Walk animation: legs and arms swing in turn, the body bobs, all

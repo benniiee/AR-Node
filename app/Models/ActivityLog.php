@@ -61,7 +61,7 @@ class ActivityLog extends Model
             'user_id' => $user?->id,
             'role' => $user->role ?? 'visitor',
             'name' => $user?->name,
-            'course' => $user?->isStudent() ? $user->course?->code : null,
+            'course' => $user?->isStudent() ? ($user->course?->code ?? $user->course_id) : null,
             'year_level' => $user?->isStudent() ? $user->year_level : null,
             'department_id' => $user?->department_id,
             'action' => Str::limit($action, 120, ''),

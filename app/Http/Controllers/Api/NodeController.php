@@ -157,6 +157,7 @@ class NodeController extends Controller
     {
         // Office staff set the hours of the places assigned to them, nothing else.
         if ($request->user()->isOfficeStaff()) {
+            abort_unless($node->isDestination(), 403, 'Only places can have office staff or opening hours.');
             abort_unless($node->manager_id === $request->user()->id, 403, 'You can only set the hours of the offices assigned to you.');
             $validated = $request->validate(OpeningHours::rules());
             if (array_key_exists('opening_hours', $validated)) {
@@ -227,6 +228,8 @@ class NodeController extends Controller
         // A route node is never a visitor's destination.
         if ($node->type !== 'location') {
             $node->is_public = false;
+            $node->manager_id = null;
+            $node->opening_hours = null;
         }
 
         if ($request->user()->isAdmin() && array_key_exists('department_id', $validated)) {

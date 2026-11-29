@@ -85,6 +85,19 @@ class CampusObjectController extends Controller
 
         if ($kind !== 'parking') {
             $data['parking_cars'] = null;
+        } elseif (isset($data['parking_cars'])) {
+            $cars = $data['parking_cars'] ?? [];
+            $stalls = (int) floor(((float) ($data['length_m'] ?? $object?->length_m ?? 20)) / 2.5)
+                * (((float) ($data['width_m'] ?? $object?->width_m ?? 16)) >= 16 ? 2 : 1);
+            $seen = [];
+            foreach ($cars as $index => $car) {
+                $stall = (int) $car['stall'];
+                abort_if(isset($seen[$stall]), 422, "Parking stall {$stall} is occupied more than once.");
+                abort_if($stall >= $stalls, 422, "Parking stall {$stall} does not exist for this lot size.");
+                $seen[$stall] = true;
+                $cars[$index] = ['type' => $car['type'], 'stall' => $stall];
+            }
+            $data['parking_cars'] = $cars;
         }
 
         return $data;

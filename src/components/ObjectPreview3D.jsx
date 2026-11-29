@@ -41,13 +41,20 @@ export default function ObjectPreview3D({ object, objects = [], buildings = [], 
             return undefined;
         }
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab;';
         host.appendChild(renderer.domElement);
         const scene = new THREE.Scene();
         scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-        const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+        const sun = new THREE.DirectionalLight(0xfff4df, 1.25);
+        sun.castShadow = true;
         sun.position.set(-30, 60, 40);
-        scene.add(sun);
+        sun.shadow.mapSize.set(1024, 1024);
+        Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 260 });
+        sun.shadow.bias = -0.0005;
+        sun.shadow.normalBias = 0.04;
+        scene.add(sun, sun.target);
         const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 3000);
         const group = new THREE.Group();
         scene.add(group);
@@ -144,6 +151,11 @@ export default function ObjectPreview3D({ object, objects = [], buildings = [], 
         s.group.clear();
         const origin = { lat: +object.latitude, lng: +object.longitude };
         buildScene(s.group, { route: null, buildings, links: [], pathways, bridges, objects, follow: true, origin });
+        s.group.traverse((node) => {
+            if (!node.isMesh) return;
+            node.receiveShadow = true;
+            node.castShadow = Boolean(node.material?.isMeshStandardMaterial && !node.material.transparent);
+        });
         const r = Math.max(0.8, size.w / 2) + 0.4;
         const ring = new THREE.Mesh(
             new THREE.RingGeometry(r, r + 0.3, 48),

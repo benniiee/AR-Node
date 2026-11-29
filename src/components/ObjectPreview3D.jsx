@@ -5,7 +5,7 @@ import { disposeTree } from './StairPreview3D';
 import { buildScene, person } from './RouteModel3D';
 import { treeModel, kindLabel, parkingLayout } from '../campusObjects';
 
-// ── 3D preview of one campus object (admin: Trees, benches, sheds and gates) ──
+// ── 3D preview of one campus object (admin: trees, benches, sheds, gates and parking lots) ──
 // The object where it stands, among the campus as the 3D views draw it (buildings at their real
 // height, walkways, the bridge, the other trees, benches and sheds), with a 1.7 m person beside it
 // for scale. Rebuilt whenever its size, shape or spot changes. Drag to rotate, wheel or pinch to zoom.

@@ -18,6 +18,7 @@
 // uiTokens.js), so neither is used here.
 import L from 'leaflet';
 import { C, FONT_STACK, TYPE } from './uiTokens.js';
+import { vehicleModel } from '../parkingVehicles.js';
 import { polygonCentroid, floorCountLabel, statusLabel, interiorPoint, bridgeKindLabel, deckLevelLabel, pathwayWidthM, bridgeDeckHeightM, pointInPolygon } from './campusGeometry.js';
 import { floorAria, floorOf } from './floors.js';
 import { doorFrames, doorGapWalls, DOOR_HEIGHT_M } from './doors.js';
@@ -25,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, objectShadowRings, seededRandom, parkingLayout,
+    treeModel, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -512,20 +513,21 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
         }
         if (seeThrough) {
             // The real ground outline with its door gaps, and each door as a
-            // bright threshold: the route below walks in through one of them.
+            // transparent glass threshold: the route below walks in through one of them.
             for (const wall of doorGapWalls(b.polygon, b.doors)) {
                 L.polyline(wall.map((p) => [p.lat, p.lng]), { color: '#16161b', weight: 3, opacity: 0.9, lineCap: 'butt', interactive: false }).addTo(layer);
             }
             for (const d of doorFrames(b.polygon, b.doors)) {
-                L.polyline([[d.a.lat, d.a.lng], [d.b.lat, d.b.lng]], { color: '#22c55e', weight: 5, opacity: 1, lineCap: 'round', interactive: false }).addTo(layer);
+                L.polyline([[d.a.lat, d.a.lng], [d.b.lat, d.b.lng]], { color: '#c9e1e8', weight: 3, opacity: 0.72, lineCap: 'butt', interactive: false }).addTo(layer);
             }
         }
         if (lift === 0) {
             // Flat map: each door is a light gap across the outline.
             for (const d of doorFrames(b.polygon, b.doors)) {
                 const line = [[d.a.lat, d.a.lng], [d.b.lat, d.b.lng]];
-                L.polyline(line, { color: '#16161b', weight: 8, opacity: 0.85, lineCap: 'butt', interactive: false }).addTo(layer);
-                L.polyline(line, { color: '#ffffff', weight: 4, opacity: 1, lineCap: 'butt', interactive: false }).addTo(layer);
+                // Glass doors are transparent: retain only a subtle pale edge,
+                // never a solid green or white filled door on the flat map.
+                L.polyline(line, { color: '#b9d9e2', weight: 2, opacity: 0.7, lineCap: 'butt', interactive: false }).addTo(layer);
             }
         }
 
@@ -1494,15 +1496,17 @@ export function drawFloorGuide(layer, building, level, { named = false } = {}) {
  * dashed frame so it still reads as being at the back.
  */
 function doorway(layer, d, doorLift, { behind = false, viewDeg = 0, kLng = 1, style = 'glass', color = null } = {}) {
-    // Glass, timber or sliding glass doors, in the department's own door colour (Building Studio).
-    const leaf = behind ? '#22c55e' : (color || (style === 'wood' ? '#6b4a2f' : style === 'sliding' ? '#26404f' : '#2a2420'));
+    // A door behind a transparent building is translucent neutral glass, never the
+    // route green: green is reserved for the route and destination markers.
+    const glazed = style === 'glass' || style === 'sliding' || style === 'arched';
+    const leaf = behind ? '#b9d9e2' : (glazed ? '#b9d9e2' : (color || (style === 'wood' ? '#6b4a2f' : '#6f757c')));
     const vN = Math.cos(viewDeg * Math.PI / 180);
     const vE = Math.sin(viewDeg * Math.PI / 180);
     const up = (p) => [p.lat + doorLift * vN, p.lng + (doorLift * vE) / (kLng || 1)];
     const a = [d.a.lat, d.a.lng];
     const b = [d.b.lat, d.b.lng];
     L.polygon([a, b, up(d.b), up(d.a)], {
-        stroke: false, fillColor: leaf, fillOpacity: behind ? 0.35 : 0.92, interactive: false,
+        stroke: false, fillColor: leaf, fillOpacity: behind ? 0.1 : (glazed ? 0.16 : 0.92), interactive: false,
     }).addTo(layer);
     if (!behind) {
         // The leaves: a stile down the middle, and a pair of panels on a timber door.
@@ -1522,7 +1526,7 @@ function doorway(layer, d, doorLift, { behind = false, viewDeg = 0, kLng = 1, st
         ...(behind ? { dashArray: '3, 3' } : {}), interactive: false,
     }).addTo(layer);
     // Threshold on the ground: where the route steps through.
-    L.polyline([a, b], { color: behind ? '#22c55e' : '#ffffff', weight: 3, opacity: 1, lineCap: 'round', interactive: false }).addTo(layer);
+    L.polyline([a, b], { color: behind ? '#c9e1e8' : '#ffffff', weight: 2, opacity: behind ? 0.7 : 1, lineCap: 'round', interactive: false }).addTo(layer);
 }
 
 /**
@@ -1944,7 +1948,7 @@ const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d',
  * are drawn into `layer` under the buildings, the rest into `frontLayer` over them. `onSelect(obj)` makes
  * them clickable (the editor); `selectedId` is outlined.
  */
-export function drawCampusObjects(layer, objects, { extrude = false, sun = null, buildings = [], frontLayer = null, onSelect = null, selectedId = null, onMove = null, onTransform = null } = {}) {
+export function drawCampusObjects(layer, objects, { extrude = false, sun = null, buildings = [], frontLayer = null, onSelect = null, onParkingStall = null, selectedId = null, onMove = null, onTransform = null } = {}) {
     // The selected one's frame: resize and rotate handles (or a tree's crown handle), drawn last, on top.
     const framed = onTransform && selectedId !== null ? (objects || []).find((o) => String(o.id) === String(selectedId)) : null;
     layer.clearLayers();
@@ -1958,8 +1962,47 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
             color: selected ? '#22c55e' : '#d4d4d8', weight: selected ? 3 : 1, opacity: 0.9,
             fillColor: '#3f4047', fillOpacity: 0.92, interactive: Boolean(onSelect),
         }).addTo(layer);
-        if (onSelect) ground.on('click', (e) => { L.DomEvent.stopPropagation(e); onSelect(o); });
+        if (onSelect || onParkingStall) ground.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            if (onParkingStall?.(o, e.latlng)) return;
+            onSelect?.(o);
+        });
         L.polyline(lot.lines.map(([a, b]) => [[a.lat, a.lng], [b.lat, b.lng]]), { color: '#f4f4f5', weight: 1.4, opacity: 0.85, interactive: false }).addTo(layer);
+        for (const car of Array.isArray(o.parking_cars) ? o.parking_cars : []) {
+            const spot = lot.stallSpots.find((candidate) => candidate.index === Number(car.stall));
+            if (!spot) continue;
+            // Cars are shown from above on the Leaflet map. Do not fake their
+            // height by shifting the roof in latitude: that tilts/distorts the
+            // body and makes it look upside down. The upright height belongs to
+            // the Three.js preview/follow views.
+            const carHeight = 0;
+            const type = PARKING_CAR_TYPES.find((candidate) => candidate.value === car.type) || PARKING_CAR_TYPES[0];
+            const model = vehicleModel(type.value);
+            const project = ([x, z], lift = carHeight) => {
+                const direction = spot.row === 0 ? 1 : -1;
+                const point = lot.at(spot.x + direction * z, spot.y - direction * x);
+                return [point.lat + lift, point.lng];
+            };
+            const groundBody = model.topView.body.map((point) => project(point, 0));
+            const roofBody = model.topView.body.map((point) => project(point));
+            const body = L.polygon(roofBody, {
+                color: '#17181d', weight: extrude ? 0.9 : 0.8, opacity: 1, fillColor: model.colors.paint || type.color, fillOpacity: 0.98, interactive: false,
+            }).addTo(layer);
+            // Paint the cabin, glass, wheels and lights from the same top-view model as 3D.
+            L.polygon(model.topView.cabin.map((point) => project(point)), { color: '#111827', weight: 0.45, fillColor: model.colors.paint, fillOpacity: 0.98, interactive: false }).addTo(layer);
+            for (const window of model.topView.windows) {
+                L.polygon(window.map((point) => project(point)), { color: '#152131', weight: 0.35, fillColor: model.colors.glass, fillOpacity: 0.98, interactive: false }).addTo(layer);
+            }
+            const circle = (x, z, radius, color) => {
+                const points = Array.from({ length: 12 }, (_, i) => project([x + Math.cos(i * Math.PI / 6) * radius, z + Math.sin(i * Math.PI / 6) * radius]));
+                L.polygon(points, { color, weight: 0.25, fillColor: color, fillOpacity: 1, interactive: false }).addTo(layer);
+            };
+            for (const wheel of model.topView.wheels) circle(wheel.x, wheel.z, wheel.r, model.colors.rubber);
+            for (const light of model.topView.headlights) circle(light.x, light.z, 0.11, model.colors.headlight);
+            for (const light of model.topView.taillights) circle(light.x, light.z, 0.1, model.colors.taillight);
+            // Keep the paint underneath the cabin, glass, wheels and lights so
+            // the flat map follows the same visual layer order as the 3D car.
+        }
         // In the lot's own pane, so a building in front of the lot covers its sign too.
         L.marker([lot.sign.lat, lot.sign.lng], { icon: PARKING_SIGN_ICON, interactive: false, keyboard: false, pane: layer.campusPane || 'markerPane' }).addTo(layer);
         if (selected && onMove) {

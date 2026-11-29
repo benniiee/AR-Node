@@ -21,8 +21,8 @@ import { doorFrames, DOOR_HEIGHT_M } from './doors.js';
 export const AR_GROUND_Y = -1.6;
 /** Labels only for buildings this close (metres): further ones are clutter. */
 const LABEL_RANGE_M = 150;
-/** Doors: the one solid-ish thing on a hologram, so entrances stand out. */
-const DOOR_COLOR = 0x22c55e;
+/** Doors: transparent neutral glass, so entrances stand out without looking like route markers. */
+const DOOR_COLOR = 0xb9d9e2;
 
 /** Writes depth, never colour: hides what is behind it and is itself invisible. */
 const occluderMaterial = () => new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide });
@@ -164,7 +164,7 @@ export function createBuildingLayer() {
                 const ringGeo = new THREE.RingGeometry(0.32, 0.44, 24);
                 ringGeo.rotateX(-Math.PI / 2);
                 const ringMesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
-                    color: DOOR_COLOR, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
+                    color: DOOR_COLOR, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false,
                 }));
                 ringMesh.position.set(px, AR_GROUND_Y + 0.04, pz);
                 ringMesh.renderOrder = 3;
@@ -173,7 +173,7 @@ export function createBuildingLayer() {
                 const padGeo = new THREE.CircleGeometry(0.24, 24);
                 padGeo.rotateX(-Math.PI / 2);
                 const padMesh = new THREE.Mesh(padGeo, new THREE.MeshBasicMaterial({
-                    color: DOOR_COLOR, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false,
+                    color: DOOR_COLOR, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false,
                 }));
                 padMesh.position.set(px, AR_GROUND_Y + 0.04, pz);
                 padMesh.renderOrder = 3;

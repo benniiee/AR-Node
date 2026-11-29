@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
     treeModel, trunkTopM, crownFootprint, bordersWithGates, snapGateToWall, objectShadowRings, objectDefaults, parkingLayout,
     toObjectFrame, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt, crownWidthTo,
-    crownFromFrame, heightHandleAt, heightTo,
+    crownFromFrame, heightHandleAt, heightTo, parkingCarRotation,
 } from './campusObjects.js';
 import { shadeMap } from './shadeRouting.js';
 import { computeRoute, segmentCrossesBorder } from './pathfinding.js';
@@ -47,6 +47,12 @@ test('a parking lot is painted with 2.5 m stalls, in two rows once it is wide en
     assert.equal(parkingLayout(lot()).lines.length, 2 * (8 + 1) + 2, 'a line between every stall, plus each row\'s open end');
     assert.equal(parkingLayout(lot()).outline.length, 4);
     assert.equal(objectShadowRings([lot()], { altitudeDeg: 60, azimuthDeg: 90 }).length, 0, 'flat: no shade');
+});
+
+test('cars point into the shared driveway, with the far row facing the opposite direction', () => {
+    const lot = { kind: 'parking', latitude: O.lat, longitude: O.lng, width_m: 16, length_m: 20, rotation_deg: 30 };
+    assert.ok(Math.abs(parkingCarRotation(lot, 0) - Math.PI / 3) < 1e-9);
+    assert.ok(Math.abs(parkingCarRotation(lot, 8) - (Math.PI / 3 + Math.PI)) < 1e-9);
 });
 
 test('the transform frame resizes from the opposite side and rotates like a design tool', () => {

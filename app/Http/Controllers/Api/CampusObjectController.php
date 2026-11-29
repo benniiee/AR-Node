@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * Campus objects: trees, benches, sheds and gates. Any staff member may read them; only admins
+ * Campus objects: trees, benches, sheds, gates and parking lots. Any staff member may read them; only admins
  * place, change or remove them (like campus areas).
  */
 class CampusObjectController extends Controller
@@ -74,10 +74,17 @@ class CampusObjectController extends Controller
             'length_m' => ['sometimes', 'nullable', 'numeric', 'between:0.2,100'],
             'form' => ['sometimes', 'nullable', Rule::in(CampusObject::TREE_FORMS)],
             'seed' => ['sometimes', 'integer', 'between:1,2147483647'],
+            'parking_cars' => ['sometimes', 'nullable', 'array', 'max:100'],
+            'parking_cars.*.type' => ['required_with:parking_cars', Rule::in(['sedan', 'suv', 'pickup', 'van', 'hatchback'])],
+            'parking_cars.*.stall' => ['required_with:parking_cars', 'integer', 'min:0', 'max:99'],
         ]);
 
         if ($kind !== 'tree') {
             $data['form'] = null;
+        }
+
+        if ($kind !== 'parking') {
+            $data['parking_cars'] = null;
         }
 
         return $data;

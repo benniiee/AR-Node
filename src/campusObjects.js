@@ -21,6 +21,19 @@ export const STALL_W = 2.5;
 export const STALL_D = 5;
 export const TWO_ROWS_M = 16;
 
+/** Car bodies available to admins when filling marked parking stalls. */
+export const PARKING_CAR_TYPES = [
+    { value: 'sedan', label: 'Sedan', color: '#2563eb' },
+    { value: 'suv', label: 'SUV', color: '#dc2626' },
+    { value: 'pickup', label: 'Pickup', color: '#d97706' },
+    { value: 'van', label: 'Van', color: '#f5f5f4' },
+    { value: 'hatchback', label: 'Hatchback', color: '#16a34a' },
+];
+
+export const parkingCarLabel = (type) => PARKING_CAR_TYPES.find((car) => car.value === type)?.label || 'Car';
+
+export const parkingCarColor = (type) => PARKING_CAR_TYPES.find((car) => car.value === type)?.color || '#64748b';
+
 /** A tree's overall shape (CampusObject::TREE_FORMS). */
 export const TREE_FORMS = [
     { value: 'round', label: 'Round (like a mango tree)' },
@@ -416,7 +429,53 @@ export function parkingLayout(obj) {
         const front = x0 === -w / 2 ? x1 : x0;
         lines.push([at(front, start), at(front, -start)]);
     }
-    return { outline: objectRect(obj, w, l), lines, stalls: perRow * rows.length, sign: at(0, 0) };
+    const stalls = perRow * rows.length;
+    const stallSpots = [];
+    rows.forEach(([x0, x1], row) => {
+        for (let i = 0; i < perRow; i += 1) {
+            const y = start + (i + 0.5) * STALL_W;
+            stallSpots.push({ x: (x0 + x1) / 2, y, row, index: row * perRow + i });
+        }
+    });
+    return { outline: objectRect(obj, w, l), lines, stalls, stallSpots, sign: at(0, 0), at };
+}
+
+/** Four corners of a car parked in one of a lot's marked stalls. */
+export function parkingCarRect(obj, stall, width = 1.85, length = 4.1) {
+    const lot = parkingLayout(obj);
+    const spot = lot.stallSpots.find((candidate) => candidate.index === Number(stall));
+    if (!spot) return [];
+    // A stall is five metres deep across x and 2.5 m wide along y. Cars point
+    // toward the driveway, so their long axis is across x, not along the row.
+    const hw = width / 2;
+    const hl = length / 2;
+    return [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].map(([x, y]) => lot.at(spot.x + x, spot.y + y));
+}
+
+/** Find the marked stall under a map tap, or null when the tap is on the aisle/outside the lot. */
+export function parkingStallAt(obj, latitude, longitude) {
+    const lot = parkingLayout(obj);
+    const point = toObjectFrame(obj, Number(latitude), Number(longitude));
+    return lot.stallSpots.find((spot) => {
+        const depth = Math.min(STALL_D, Number(obj.width_m) / 2 || STALL_D);
+        const x0 = spot.x - depth / 2;
+        const x1 = spot.x + depth / 2;
+        const y0 = spot.y - STALL_W / 2;
+        const y1 = spot.y + STALL_W / 2;
+        return point.x >= x0 && point.x <= x1 && point.y >= y0 && point.y <= y1;
+    }) || null;
+}
+
+/**
+ * Three.js heading for a car in a stall. Cars point across the stall depth toward
+ * the driveway; the far row turns around so both rows face the central aisle.
+ */
+export function parkingCarRotation(obj, stall) {
+    const lot = parkingLayout(obj);
+    const spot = lot.stallSpots.find((candidate) => candidate.index === Number(stall));
+    if (!spot) return -((Number(obj.rotation_deg) || 0) * Math.PI) / 180;
+    const lotRotation = ((Number(obj.rotation_deg) || 0) * Math.PI) / 180;
+    return Math.PI / 2 - lotRotation + (spot.row === 1 ? Math.PI : 0);
 }
 
 /** A shed's roof (width across its facing, length along it). */

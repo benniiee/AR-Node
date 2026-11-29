@@ -9,9 +9,10 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, trunkTopM, seededRandom, shedRoof, gateEnds, objectRect, parkingLayout } from '../campusObjects';
+import { treeModel, trunkTopM, seededRandom, shedRoof, gateEnds, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
+import { vehicleModel } from '../../parkingVehicles.js';
 
 // ── The route in 3D (/map → "Route in 3D") ───────────────────────────
 // For a student who wants a closer look than the 2.5D map gives: the
@@ -43,6 +44,45 @@ const DECK_SLAB_M = 0.7;
 const ROOF_OVERHANG_M = 0.5;
 const ROOF_RIDGE_M = 0.7;
 const ROOF_POST_EVERY_M = 3;
+
+const VEHICLE_MATERIALS = new Map();
+
+function vehicleMaterial(type, name) {
+    const key = `${type}:${name}`;
+    if (!VEHICLE_MATERIALS.has(key)) {
+        const color = vehicleModel(type).faces.find((face) => face.material === name)?.color || '#888888';
+        VEHICLE_MATERIALS.set(key, new THREE.MeshStandardMaterial({
+            color, roughness: name === 'glass' ? 0.18 : name === 'rubber' ? 0.92 : 0.42,
+            metalness: name === 'alloy' || name === 'chrome' ? 0.72 : name === 'glass' ? 0.24 : 0.12,
+        }));
+    }
+    return VEHICLE_MATERIALS.get(key);
+}
+
+/** Render the shared vehicle model as real 3D faces, used by every map's 3D scene. */
+function addDetailedParkingCar(group, position, rotation, type) {
+    const car = new THREE.Group();
+    // The vehicle model is authored upright: +Z is the hood/front, +Y is up.
+    // Keep X/Z level and apply only the parking-stall yaw; this prevents the
+    // model from ever being pitched onto its roof by the map orientation.
+    car.position.set(position.x, 0.03, position.z);
+    car.rotation.set(0, rotation, 0);
+    const model = vehicleModel(type);
+    for (const face of model.faces) {
+        const vertices = face.vertices;
+        if (!Array.isArray(vertices) || vertices.length < 3) continue;
+        const geometry = new THREE.BufferGeometry();
+        const positions = [];
+        for (let i = 1; i < vertices.length - 1; i += 1) {
+            positions.push(...vertices[0], ...vertices[i], ...vertices[i + 1]);
+        }
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.computeVertexNormals();
+        car.add(new THREE.Mesh(geometry, vehicleMaterial(type, face.material)));
+    }
+    group.add(car);
+}
+
 
 /** A repeating canvas pattern for the bridge (null outside a browser: the plain colour is used). */
 function patternTexture(width, height, paint) {
@@ -1080,14 +1120,16 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
                 : entrance.door === 'roll_up'
                     ? '#9aa3a8'
                     : DEFAULT_DOOR;
-    const doorColor = entrance.doorColor || defaultDoorHex;
+    // Glazed doors use neutral translucent glass regardless of a department
+    // accent colour; green belongs to route/destination guidance, not doors.
     const isGlazedDoor = entrance.door === 'glass' || entrance.door === 'sliding' || entrance.door === 'arched';
+    const doorColor = isGlazedDoor ? 0xb9d9e2 : (entrance.doorColor || defaultDoorHex);
     const doorMat = new THREE.MeshStandardMaterial({
         color: doorColor,
         roughness: isGlazedDoor ? 0.28 : (entrance.door === 'steel' || entrance.door === 'roll_up' ? 0.45 : 0.8),
         metalness: entrance.door === 'wood' || entrance.door === 'double_wood' ? 0.05 : (entrance.door === 'steel' || entrance.door === 'roll_up' ? 0.45 : 0.25),
         side: THREE.DoubleSide,
-        ...(studio && isGlazedDoor ? { transparent: true, opacity: 0.34, depthWrite: false } : {}),
+        ...(isGlazedDoor ? { transparent: true, opacity: studio ? 0.16 : 0.24, depthWrite: false } : {}),
     });
     doors.forEach((door, i) => {
         const len = Math.hypot(door.b.x - door.a.x, door.b.z - door.a.z) || 1;
@@ -1576,7 +1618,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const cz = ring.reduce((s, p) => s + p.z, 0) / ring.length;
         name.position.set(cx, ceiling + 2, cz);
         group.add(name);
-        // Each door: just the opening, with a faint light-grey pane in it.
+        // Each door: a faint transparent glass pane, not route-green geometry.
         for (const d of frames) {
             const a = xz(d.a.lat, d.a.lng);
             const c = xz(d.b.lat, d.b.lng);
@@ -1584,7 +1626,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             geo.setAttribute('position', new THREE.Float32BufferAttribute([
                 a.x, 0, a.z, c.x, 0, c.z, c.x, doorH, c.z, a.x, 0, a.z, c.x, doorH, c.z, a.x, doorH, a.z,
             ], 3));
-            group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe5e7eb, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })));
+            group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xb9d9e2, transparent: true, opacity: 0.11, side: THREE.DoubleSide, depthWrite: false })));
         }
     }
 
@@ -1898,6 +1940,12 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                     pts.push(new THREE.Vector3(p.x, 0.03, p.z), new THREE.Vector3(q.x, 0.03, q.z));
                 }
                 group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xf4f4f5 })));
+                for (const carData of Array.isArray(o.parking_cars) ? o.parking_cars : []) {
+                    const spot = lot.stallSpots.find((candidate) => candidate.index === Number(carData.stall));
+                    if (!spot) continue;
+                    const parked = lot.at(spot.x, spot.y);
+                    addDetailedParkingCar(group, xz(parked.lat, parked.lng), parkingCarRotation(o, carData.stall), carData.type);
+                }
             } else if (o.kind === 'bench') {
                 const len = Number(o.length_m) || 1.8;
                 const wid = Number(o.width_m) || 0.5;

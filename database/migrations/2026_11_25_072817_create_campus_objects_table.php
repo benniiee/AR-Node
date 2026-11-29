@@ -15,7 +15,7 @@ return new class extends Migration
     {
         Schema::create('campus_objects', function (Blueprint $table) {
             $table->id();
-            // tree, bench, shed or gate (CampusObject::KINDS).
+            // tree, bench, shed, gate or parking (CampusObject::KINDS).
             $table->string('kind', 16);
             $table->decimal('latitude', 10, 8);
             $table->decimal('longitude', 11, 8);

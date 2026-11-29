@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActionBar, Sheet, Segmented } from './MapControls';
-import { OBJECT_KINDS, TREE_FORMS, kindLabel, newSeed } from '../campusObjects';
+import { OBJECT_KINDS, TREE_FORMS, PARKING_CAR_TYPES, kindLabel, newSeed, parkingCarLabel, parkingLayout } from '../campusObjects';
 import { ObjectPreview3D } from './Lazy3D';
 
 /** A number field in metres (or degrees), clamped on blur by the server's limits. */
@@ -36,7 +36,7 @@ const BAR_CSS = `
 export default function ObjectPalette({
     count, placeKind, onPlaceKind, selected, onChange, onSave, onDelete, onDeselect, onDone, saving = false, note = null, campus = null,
     // Placed since the tool opened: Undo takes the last one off, Cancel all of them (and closes the tool).
-    placedCount = 0, onUndo = null, onCancel = null,
+    placedCount = 0, onUndo = null, onCancel = null, parkingCarType = null, onSelectParkingCar = null,
 }) {
     if (!selected) {
         return (
@@ -60,6 +60,8 @@ export default function ObjectPalette({
     }
     const set = (field) => (v) => onChange({ [field]: v });
     const kind = selected.kind;
+    const cars = Array.isArray(selected.parking_cars) ? selected.parking_cars : [];
+    const removeCar = (index) => onChange({ parking_cars: cars.filter((_, i) => i !== index) });
     return (
         <Sheet
             title={kindLabel(kind)}
@@ -67,6 +69,8 @@ export default function ObjectPalette({
                 ? 'Drag the green handle, or tap the map, to move it. Save keeps the new spot.'
                 : kind === 'tree'
                     ? 'On the map: drag the middle to move it, a corner or edge to widen the crown, the round arrow to turn it, the up-down handle for its height. Save keeps it.'
+                : kind === 'parking'
+                    ? 'Choose a car model, then tap an empty marked stall on the map. Save keeps it.'
                     : 'On the map: drag the middle to move it, a corner or edge to resize, the round arrow to rotate. Save keeps it.')}
             onClose={onDeselect}
             footer={(
@@ -116,6 +120,36 @@ export default function ObjectPalette({
                     <NumberField id="obj-w" label="Width" value={selected.width_m} onChange={set('width_m')} step={0.5} max={100} hint="16 m or wider: two rows of stalls facing a driveway." />
                     <NumberField id="obj-l" label="Length" value={selected.length_m} onChange={set('length_m')} step={0.5} max={100} />
                     <NumberField id="obj-r" label="Facing (along the stall rows)" value={selected.rotation_deg} onChange={set('rotation_deg')} step={5} min={0} max={360} unit="°" />
+                    <div className="ui-field">
+                        <span className="ui-label">Cars in marked stalls</span>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {PARKING_CAR_TYPES.map((car) => (
+                                <button
+                                    key={car.value} type="button"
+                                    className={`ui-btn ${parkingCarType === car.value ? 'ui-btn-primary' : 'ui-btn-secondary'}`}
+                                    onClick={() => onSelectParkingCar?.(car.value)}
+                                    disabled={cars.length >= parkingLayout(selected).stalls}
+                                >
+                                    {parkingCarType === car.value ? 'Selected · ' : '+ '}{car.label}
+                                </button>
+                            ))}
+                        </div>
+                        {cars.length > 0 && (
+                            <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+                                {cars.map((car, index) => (
+                                    <div key={`${car.stall}-${index}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                        <span className="ui-hint" style={{ margin: 0 }}>Stall {Number(car.stall) + 1} · {parkingCarLabel(car.type)}</span>
+                                        <button type="button" className="ui-btn ui-btn-danger" onClick={() => removeCar(index)}>Remove</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <span className="ui-hint">
+                            {parkingCarType
+                                ? 'Car selected. Tap an empty marked stall on the map to place it.'
+                                : 'Choose a model first, then tap the exact marked stall where it should go.'}
+                        </span>
+                    </div>
                     <p className="ui-hint" style={{ margin: 0 }}>Stalls are 2.5 m wide and 5 m deep. Shown with a P sign on the map; routes cross it like open ground.</p>
                 </>
             )}

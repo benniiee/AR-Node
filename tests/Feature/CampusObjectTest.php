@@ -38,6 +38,39 @@ class CampusObjectTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('width_m');
     }
 
+    public function test_a_parking_lot_can_store_different_car_models_in_marked_stalls(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $id = $this->postJson('/api/campus-objects', [
+            'kind' => 'parking',
+            'latitude' => 6.91,
+            'longitude' => 122.07,
+            'width_m' => 16,
+            'length_m' => 20,
+            'parking_cars' => [
+                ['type' => 'sedan', 'stall' => 0],
+                ['type' => 'pickup', 'stall' => 7],
+            ],
+        ])->assertCreated()->assertJsonPath('parking_cars.0.type', 'sedan')->json('id');
+
+        $this->putJson("/api/campus-objects/{$id}", [
+            'parking_cars' => [['type' => 'suv', 'stall' => 0]],
+        ])->assertOk()->assertJsonPath('parking_cars.0.type', 'suv');
+
+        $this->getJson('/api/map-data')->assertOk()->assertJsonPath('objects.0.parking_cars.0.type', 'suv');
+    }
+
+    public function test_parking_car_models_and_stalls_are_validated(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $this->postJson('/api/campus-objects', [
+            'kind' => 'parking', 'latitude' => 6.91, 'longitude' => 122.07,
+            'parking_cars' => [['type' => 'motorcycle', 'stall' => 0]],
+        ])->assertUnprocessable()->assertJsonValidationErrors('parking_cars.0.type');
+    }
+
     public function test_only_a_tree_keeps_a_form(): void
     {
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * A thing placed on the campus besides buildings and paths: a tree (casts shade for heat routing),
- * a bench, a shed or a gate (an opening in a wall that routes pass through). Placed by an admin,
+ * a bench, a shed, a gate (an opening in a wall that routes pass through), or a parking lot with cars. Placed by an admin,
  * like a building in a city-builder game. src/campusObjects.js draws and uses them.
  *
  * @property int $id
@@ -33,7 +33,7 @@ class CampusObject extends Model
     /** A tree's shape (src/campusObjects.js TREE_FORMS). */
     public const TREE_FORMS = ['round', 'spreading', 'canopy', 'tall', 'palm', 'banana'];
 
-    protected $fillable = ['kind', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed'];
+    protected $fillable = ['kind', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed', 'parking_cars'];
 
     /**
      * @return array<string, string>
@@ -48,6 +48,7 @@ class CampusObject extends Model
             'width_m' => 'float',
             'length_m' => 'float',
             'seed' => 'integer',
+            'parking_cars' => 'array',
         ];
     }
 }

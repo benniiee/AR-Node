@@ -13,7 +13,7 @@ import { C, TYPE, PANEL_RADIUS, RADIUS, MAP_ZOOM_CSS, ELEVATION, PILL, TAP } fro
 import { usePresence, useHold, Collapse } from '../motion';
 import { IDLE, TOOL_ADD, TOOL_MOVE, TOOL_PIN, TOOL_WALLS, TOOL_BUILDING, TOOL_PATHWAY, TOOL_BRIDGE, TOOL_AREA, TOOL_AREAS, TOOL_OBJECTS, resolveTool, resolveMode, surfaceFor } from '../toolState';
 import ObjectPalette from './ObjectPalette';
-import { bordersWithGates, objectDefaults, snapGateToWall, kindLabel as objectKindLabel } from '../campusObjects';
+import { bordersWithGates, objectDefaults, snapGateToWall, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
 import CampusEditor, { CAMPUS_EDITOR_CSS } from './CampusEditor';
 import CampusAreaEditor from './CampusAreaEditor';
 import QrSheet from './QrSheet';
@@ -317,12 +317,14 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     const [campusOpen, setCampusOpen] = useState(false);
     // Campus areas (named outlines) and the "show one campus" filter.
     const [campusAreas, setCampusAreas] = useState([]);
-    // Trees, benches, sheds and gates; the Objects tool's choice and the one open for changes (a draft).
+    // Trees, benches, sheds, gates and parking lots; the Objects tool's choice and the one open for changes (a draft).
     const [campusObjects, setCampusObjects] = useState([]);
     // Building Studio: the building being dressed (its id), or null.
     const [studioId, setStudioId] = useState(null);
     const [objectKind, setObjectKind] = useState('tree');
     const [objectDraft, setObjectDraft] = useState(null);
+    // Parking workflow: select a car model in the lot editor, then tap its exact stall on the map.
+    const [parkingCarType, setParkingCarType] = useState(null);
     // What was placed since the tool was opened, newest last: Undo removes the last one, Cancel all of them.
     const [placedIds, setPlacedIds] = useState([]);
     // When the last one was placed: a second tap right after (a double-click) must not place a second one.
@@ -1064,8 +1066,27 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         drawCampusObjects(objectLayerRef.current, shownObjects, {
             extrude: isStudentView, sun: isStudentView ? sunForWalls : null, buildings,
             frontLayer: objectFrontLayerRef.current,
+            onParkingStall: tool === TOOL_OBJECTS && objectDraft?.kind === 'parking' && parkingCarType
+                ? (o, latlng) => {
+                    if (String(o.id) !== String(objectDraft.id)) return false;
+                    const stall = parkingStallAt(o, latlng.lat, latlng.lng);
+                    if (!stall) {
+                        setObjectNote('Tap inside an empty marked stall, not the central aisle.');
+                        return true;
+                    }
+                    const cars = Array.isArray(objectDraft.parking_cars) ? objectDraft.parking_cars : [];
+                    if (cars.some((car) => Number(car.stall) === stall.index)) {
+                        setObjectNote(`Stall ${stall.index + 1} is occupied. Choose another marked stall.`);
+                        return true;
+                    }
+                    setObjectDraft((draft) => ({ ...draft, parking_cars: [...cars, { type: parkingCarType, stall: stall.index }] }));
+                    setParkingCarType(null);
+                    setObjectNote(`Car added to stall ${stall.index + 1}. Select another model to place another car.`);
+                    return true;
+                } : null,
             onSelect: tool === TOOL_OBJECTS ? (o) => {
                 setObjectNote(null);
+                setParkingCarType(null);
                 setObjectDraft({ ...o });
                 // Keep it (and its move handle) in sight beside the panel that opens: the panel sits at the
                 // bottom left on a computer and along the bottom on a phone.
@@ -1087,7 +1108,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             onTransform: tool === TOOL_OBJECTS ? (patch) => setObjectDraft((d) => (d ? { ...d, ...patch } : d)) : null,
         });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shownObjects, isStudentView, sunWallsKey, buildings, tool, objectDraft?.id, borders]);
+    }, [shownObjects, isStudentView, sunWallsKey, buildings, tool, objectDraft?.id, objectDraft?.parking_cars, parkingCarType, borders]);
 
     // Where an object of `kind` goes when put at lat/lng: a gate snaps onto the nearest wall (null, with a
     // note, when no wall is near); everything else stays where it was put.
@@ -1103,6 +1124,22 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         const map = mapInstance.current;
         if (!map || tool !== TOOL_OBJECTS) return undefined;
         const onClick = async (e) => {
+            if (objectDraft?.kind === 'parking' && parkingCarType) {
+                const stall = parkingStallAt(objectDraft, e.latlng.lat, e.latlng.lng);
+                if (!stall) {
+                    setObjectNote('Tap inside an empty marked stall, not the central aisle.');
+                    return;
+                }
+                const cars = Array.isArray(objectDraft.parking_cars) ? objectDraft.parking_cars : [];
+                if (cars.some((car) => Number(car.stall) === stall.index)) {
+                    setObjectNote(`Stall ${stall.index + 1} is occupied. Choose another marked stall.`);
+                    return;
+                }
+                setObjectDraft((draft) => ({ ...draft, parking_cars: [...cars, { type: parkingCarType, stall: stall.index }] }));
+                setParkingCarType(null);
+                setObjectNote(`Car added to stall ${stall.index + 1}. Select another model to place another car.`);
+                return;
+            }
             const kind = objectDraft ? objectDraft.kind : objectKind;
             const spot = objectSpot(kind, e.latlng.lat, e.latlng.lng);
             if (!spot) return;
@@ -1121,7 +1158,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         map.on('click', onClick);
         return () => map.off('click', onClick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [tool, objectKind, objectDraft, borders]);
+    }, [tool, objectKind, objectDraft, parkingCarType, borders]);
 
     const startObjects = () => {
         cancelWallEdit();
@@ -1132,6 +1169,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         setEditingNode(null);
         setCampusOpen(false);
         setObjectDraft(null);
+        setParkingCarType(null);
         setObjectNote(null);
         setPlacedIds([]);
         mapInstance.current?.closePopup();
@@ -3235,7 +3273,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         <MenuAction label={`Label a building (${buildings.length} labelled)`} onClick={() => startCampus('building')} />
                         <MenuAction label={`Add a bridge (${bridges.length} drawn)`} onClick={() => startCampus('bridge')} />
                         <MenuAction label={`Manage campus areas (${campusAreas.length} drawn)`} onClick={startManageAreas} />
-                        <MenuAction label={`Trees, benches, sheds and gates (${campusObjects.length} placed)`} onClick={startObjects} />
+                        <MenuAction label={`Campus objects and parking (${campusObjects.length} placed)`} onClick={startObjects} />
                         <p className="ui-hint" style={{ margin: '4px 12px 8px' }}>
                             Adopt a shape from the base map or draw a new one (e.g. a building under construction).
                             Tap a building or bridge on the map to edit it. Roads and walkways: Add path. Rooms, offices and doors are managed by each building's department staff.
@@ -3289,20 +3327,22 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                     <ObjectPalette
                         count={campusObjects.length}
                         placeKind={objectKind}
-                        onPlaceKind={(k) => { setObjectKind(k); setObjectNote(null); }}
+                         onPlaceKind={(k) => { setObjectKind(k); setObjectNote(null); }}
                         selected={objectDraft}
                         campus={{ objects: shownObjects, buildings, pathways, bridges }}
                         onChange={(patch) => setObjectDraft((d) => ({ ...d, ...patch }))}
                         onSave={saveObject}
                         onDelete={removeObject}
-                        onDeselect={() => { setObjectDraft(null); setObjectNote(null); }}
-                        onDone={() => { setObjectDraft(null); setObjectNote(null); setPlacedIds([]); setTool(IDLE); }}
+                         onDeselect={() => { setObjectDraft(null); setObjectNote(null); setParkingCarType(null); }}
+                         onDone={() => { setObjectDraft(null); setObjectNote(null); setParkingCarType(null); setPlacedIds([]); setTool(IDLE); }}
                         placedCount={placedIds.length}
                         onUndo={undoPlaced}
                         onCancel={cancelPlaced}
                         saving={objectSaving}
-                        note={objectNote}
-                    />
+                         note={objectNote}
+                         parkingCarType={parkingCarType}
+                         onSelectParkingCar={(type) => { setParkingCarType(type); setObjectNote(`${type.charAt(0).toUpperCase() + type.slice(1)} selected. Tap an empty marked stall on the map.`); }}
+                     />
                 )}
 
                 {surface === 'areas' && (

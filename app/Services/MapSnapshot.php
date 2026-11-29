@@ -216,7 +216,7 @@ class MapSnapshot
             'starts_at' => $c->starts_at->toIso8601String(),
             'ends_at' => $c->ends_at->toIso8601String(),
         ])->all(), 'campus_hours' => self::campusHours(),
-            // Trees, benches, sheds and gates (public, like the buildings).
+            // Campus objects (public, like the buildings), including the cars parked in lots.
             'objects' => $objects->map(fn (CampusObject $o) => [
                 'id' => $o->id,
                 'kind' => $o->kind,
@@ -228,6 +228,7 @@ class MapSnapshot
                 'length_m' => $o->length_m,
                 'form' => $o->form,
                 'seed' => $o->seed,
+                'parking_cars' => $o->parking_cars ?? [],
             ])->all()];
     }
 

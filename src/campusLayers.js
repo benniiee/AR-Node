@@ -26,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
+    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -2033,14 +2033,37 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
     const RANK = { bench: 0, gate: 1, shed: 2, tree: 3 };
     const sorted = [...list].sort((a, b) => (RANK[a.kind] ?? 2) - (RANK[b.kind] ?? 2) || +b.latitude - +a.latitude);
     // In front of the buildings or behind them; a tree's crown reaches out over its width.
-    const behind = (o) => wallBehindBuilding({ lat: +o.latitude, lng: +o.longitude }, { lat: +o.latitude, lng: +o.longitude }, buildings, o.kind === 'tree' ? (Number(o.width_m) || 4) / 2 : 1);
+    const behind = (o) => {
+        const point = { lat: +o.latitude, lng: +o.longitude };
+        if (o.kind === 'tree' && buildings.some((building) => building.status !== 'planned'
+            && pointInPolygon(point.lat, point.lng, building.polygon || []))) {
+            return false;
+        }
+
+        return wallBehindBuilding(
+            point,
+            point,
+            buildings,
+            o.kind === 'tree' ? (Number(o.width_m) || 4) / 2 : 1,
+            Number(o.height_m) > 0 ? Number(o.height_m) : null,
+        );
+    };
     const trees = list.filter((t) => t.kind === 'tree');
     for (const o of sorted) {
         const here = { lat: +o.latitude, lng: +o.longitude };
         // A bench, shed or gate under a tree's crown goes where that tree goes, so the crown always covers it.
         const under = o.kind === 'tree' ? null : trees.find((t) => Math.hypot(...toLocalMeters(+o.latitude, +o.longitude, +t.latitude, +t.longitude)) < (Number(t.width_m) || 4) / 2);
-        const into = frontLayer && !behind(under || o) ? frontLayer : layer;
         const selected = selectedId !== null && String(o.id) === String(selectedId);
+        const occludingBuilding = o.kind === 'tree'
+            ? buildings.find((building) => building.status !== 'planned'
+                && wallBehindBuilding(here, here, [building], (Number(o.width_m) || 4) / 2))
+            : null;
+        const buildingHeight = occludingBuilding ? buildingHeightM(occludingBuilding) : null;
+        const tallTree = o.kind === 'tree' && buildingHeight !== null && Number(o.height_m) > buildingHeight;
+        // Only the map's projected height/depth decides the pane. Selection
+        // handles are drawn in front separately; the object itself must obey
+        // the same occlusion as an unselected object.
+        const into = frontLayer && !behind(under || o) ? frontLayer : layer;
         const hit = (shape) => {
             if (!onSelect || !shape) return;
             shape.options.interactive = true;
@@ -2048,7 +2071,14 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
         };
         const outline = selected ? { color: '#22c55e', weight: 3, opacity: 1 } : null;
         const liftM = (m) => (extrude ? roofLiftM(m) / 111320 : 0);
-        if (o.kind === 'tree') drawTree25D(into, o, liftM, hit, outline, Boolean(onSelect));
+        if (o.kind === 'tree') {
+            if (tallTree && frontLayer) {
+                drawTree25D(layer, o, liftM, hit, null, Boolean(onSelect), { belowHeight: buildingHeight });
+                drawTree25D(frontLayer, o, liftM, hit, outline, Boolean(onSelect), { aboveHeight: buildingHeight });
+            } else {
+                drawTree25D(into, o, liftM, hit, outline, Boolean(onSelect));
+            }
+        }
         else if (o.kind === 'bench') {
             const rect = objectRect(o, Number(o.width_m) || 0.5, Number(o.length_m) || 1.8);
             const seat = liftM(Number(o.height_m) || 0.45);
@@ -2192,30 +2222,39 @@ const MOVE_HANDLE_ICON = L.divIcon({
 });
 
 /** One tree: the trunk standing up to the crown, then the crown's puffs (or a palm's fronds), lit from above. */
-function drawTree25D(into, o, liftM, hit, outline, interactive) {
-    const m = treeModel(o);
+function drawTree25D(into, o, liftM, hit, outline, interactive, { belowHeight = null, aboveHeight = null } = {}) {
+    const visual = treeVisualParts(o);
+    const m = visual.model;
     const rand = seededRandom((Number(o.seed) || 1) + 3);
     const green = TREE_GREENS[Math.floor(rand() * TREE_GREENS.length)];
     const base = { lat: +o.latitude, lng: +o.longitude };
     const k = Math.cos((base.lat * Math.PI) / 180) * 111320;
     const off = (e, n, u = 0) => [base.lat + n / 111320 + liftM(u), base.lng + e / k];
+    const visible = (low, high) => {
+        const centre = (low + high) / 2;
+        if (belowHeight !== null && aboveHeight === null) return centre <= belowHeight;
+        if (aboveHeight !== null) return centre >= aboveHeight;
+        return true;
+    };
     // Trunk: a thin upright band from the ground to where the crown starts.
     const tr = m.trunkR;
     const topU = trunkTopM(m);
     if (m.stems.length) {
         // A banana plant: its clumped stems, yellow-green.
         for (const s of m.stems) {
+            if (!visible(0, s.h)) continue;
             L.polygon([off(s.e - s.r, s.n, 0), off(s.e + s.r, s.n, 0), off(s.te + s.r * 0.75, s.tn, s.h), off(s.te - s.r * 0.75, s.tn, s.h)], {
                 color: '#6f7a2e', weight: 0.6, fillColor: '#a9b356', fillOpacity: 1, interactive: false,
             }).addTo(into);
         }
-    } else {
+    } else if (visible(0, topU)) {
         L.polygon([off(-tr, 0, 0), off(tr, 0, 0), off(m.lean.e + tr * 0.7, m.lean.n, topU), off(m.lean.e - tr * 0.7, m.lean.n, topU)], {
             stroke: false, fillColor: OBJECT_TONES.trunk, fillOpacity: 1, interactive: false,
         }).addTo(into);
     }
     // A shade tree's limbs, from the top of the trunk out to its clumps (drawn first: the leaves cover their ends).
     for (const l of m.limbs) {
+        if (!visible(l.u - tr, l.u + tr)) continue;
         const len = Math.hypot(l.e, l.n) || 1;
         const pe = -l.n / len;
         const pn = l.e / len;
@@ -2223,7 +2262,7 @@ function drawTree25D(into, o, liftM, hit, outline, interactive) {
         const w1 = tr * 0.22;
         L.polygon([
             off(m.lean.e + pe * w0, m.lean.n + pn * w0, m.trunkH), off(m.lean.e - pe * w0, m.lean.n - pn * w0, m.trunkH),
-            off(m.lean.e + l.e - pe * w1, m.lean.n + l.n - pn * w1, l.u), off(m.lean.e + l.e + pe * w1, m.lean.n + l.n + pn * w1, l.u),
+            off(l.e - pe * w1, l.n - pn * w1, l.u), off(l.e + pe * w1, l.n + pn * w1, l.u),
         ], { stroke: false, fillColor: OBJECT_TONES.trunk, fillOpacity: 1, interactive: false }).addTo(into);
     }
     if (m.fronds.length) {
@@ -2231,6 +2270,7 @@ function drawTree25D(into, o, liftM, hit, outline, interactive) {
         // Back leaves (north) first, so the near ones cover them.
         for (const f of [...m.fronds].sort((p, q) => Math.cos((q.dir * Math.PI) / 180) - Math.cos((p.dir * Math.PI) / 180))) {
             const a = (f.dir * Math.PI) / 180;
+            if (!visible(f.h ?? m.trunkH, (f.h ?? m.trunkH) + f.len)) continue;
             if (f.wide) {
                 // A banana leaf: a long paddle from its stem's top, rising or drooping towards its tip.
                 const oe = f.e ?? m.lean.e;
@@ -2261,12 +2301,13 @@ function drawTree25D(into, o, liftM, hit, outline, interactive) {
         return;
     }
     // Crown: back puffs first (north, low), front ones last; each a disc with a lighter top-left highlight.
-    const puffs = [...m.puffs].sort((p, q) => q.n - p.n || p.u - q.u);
+    const puffs = [...visual.puffs].sort((p, q) => q.n - p.n || p.u - q.u);
     const disc = (cx, cn, u, r, sides = 14) => Array.from({ length: sides }, (_, i) => {
         const t = (i / sides) * Math.PI * 2;
-        return off(m.lean.e + cx + Math.sin(t) * r, m.lean.n + cn + Math.cos(t) * r * 0.92, u);
+        return off(cx + Math.sin(t) * r, cn + Math.cos(t) * r * 0.92, u);
     });
     for (const p of puffs) {
+        if (!visible(p.u - p.r, p.u + p.r)) continue;
         const puff = L.polygon(disc(p.e, p.n, p.u, p.r), { color: '#2b5a28', weight: 0.7, opacity: 0.9, fillColor: green, fillOpacity: 1, interactive }).addTo(into);
         hit(puff);
         L.polygon(disc(p.e - p.r * 0.25, p.n + p.r * 0.2, p.u + p.r * 0.3, p.r * 0.5, 10), { stroke: false, fillColor: '#6aa85a', fillOpacity: 0.55, interactive: false }).addTo(into);

@@ -1862,7 +1862,7 @@ export default function ARView({
         }
         renderer.setSize(width, height);
         // Cap pixel ratio at 1.5 — the single biggest GPU win on mobile.
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
         renderer.setClearColor(0x000000, 0); // transparent: video shows through
         renderer.setClearAlpha(0);
         renderer.domElement.style.background = 'transparent';

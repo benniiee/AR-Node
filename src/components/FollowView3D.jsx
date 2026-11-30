@@ -70,7 +70,7 @@ export default function FollowView3D({
             host.setAttribute('data-nogl', '1');
             return undefined;
         }
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
         renderer.setClearColor(0x14151a, 1);
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -85,7 +85,7 @@ export default function FollowView3D({
         scene.add(new THREE.HemisphereLight(0xdfe7ff, 0x2a2b31, 1.1));
         const sun = new THREE.DirectionalLight(0xfff4e0, 1.7);
         sun.castShadow = true;
-        sun.shadow.mapSize.set(1024, 1024);
+        sun.shadow.mapSize.set(512, 512);
         // The shadow box follows you (see the frame loop): sharp nearby, none wasted on the far campus.
         Object.assign(sun.shadow.camera, { left: -SHADOW_REACH_M, right: SHADOW_REACH_M, top: SHADOW_REACH_M, bottom: -SHADOW_REACH_M, near: 1, far: 260 });
         sun.shadow.bias = -0.0004;
@@ -285,7 +285,7 @@ export default function FollowView3D({
             }
             if (s.pos) {
                 s.me.position.copy(s.pos);
-                const solar = sunPosition(new Date(), 6.91, 122.07);
+        const solar = sunPosition(new Date(), 6.91, 122.07);
                 const az = solar.azimuthDeg * Math.PI / 180;
                 const alt = Math.max(8, solar.altitudeDeg) * Math.PI / 180;
                 const reach = 70;
@@ -416,7 +416,12 @@ export default function FollowView3D({
         s.world.traverse((o) => {
             if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
             o.receiveShadow = true;
-            o.castShadow = !o.material.transparent && o.geometry.type !== 'CircleGeometry';
+            // Receiving shadows is useful for the campus; casting from every
+            // tree leaf, car face, scaffold bar and line is not. Keep casting
+            // limited to substantial opaque geometry to reduce shadow-map work.
+            const box = o.geometry?.boundingBox;
+            const volume = box ? (box.max.x - box.min.x) * (box.max.y - box.min.y) * (box.max.z - box.min.z) : 0;
+            o.castShadow = !o.material.transparent && volume > 0.18;
         });
         s.xz = built.xz || null;
         s.toLatLng = built.toLatLng || null;

@@ -136,6 +136,20 @@ const signedArea = (ring) => {
 };
 const ccw = (ring) => (signedArea(ring) < 0 ? [...ring].reverse() : ring);
 
+const pointInPolygon = (lat, lng, polygon) => {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+        const a = polygon[i];
+        const b = polygon[j];
+        if ((a.lat > lat) !== (b.lat > lat)
+            && lng < ((b.lng - a.lng) * (lat - a.lat)) / (b.lat - a.lat) + a.lng) {
+            inside = !inside;
+        }
+    }
+
+    return inside;
+};
+
 /**
  * The shadow of a prism (footprint extruded to `heightM`) as rings whose union
  * is the exact shadow: the footprint, the roof's shadow, and one quad per wall.
@@ -376,12 +390,18 @@ export function skyTint(altitudeDeg) {
  * not count: they never overlap, and counting it put a tree beside MSA behind MSA because CCS stands
  * further south.
  */
-export function wallBehindBuilding(a, b, buildings, reachM = 0) {
+export function wallBehindBuilding(a, b, buildings, reachM = 0, objectHeightM = null) {
     const lat = (+a.lat + +b.lat) / 2;
     const lng = (+a.lng + +b.lng) / 2;
     return (buildings || []).some((bd) => {
         const ring = bd?.status !== 'planned' && Array.isArray(bd?.polygon) ? bd.polygon : [];
         const coverM = roofLiftM(buildingHeightM(bd)) + Math.max(0, reachM) + 1;
+        // A north-side object is occluded only while the building's 2.5D wall
+        // is taller than the object. A taller tree/tree crown remains visible
+        // above the building, matching the low oblique camera view.
+        if (objectHeightM !== null && Number(objectHeightM) > buildingHeightM(bd)) {
+            return false;
+        }
         // Where the line running south from the wall's middle crosses the outline, near enough.
         return ring.some((p, i) => {
             const q = ring[(i + 1) % ring.length];

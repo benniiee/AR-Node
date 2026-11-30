@@ -102,6 +102,21 @@ export function treeModel(obj) {
 }
 
 /**
+ * Shared top-level tree parts for the Leaflet 2D/2.5D renderer and the Three.js
+ * renderer. Keeping the lean folded into puff/limb coordinates prevents the
+ * two views from slowly developing different crown positions.
+ */
+export function treeVisualParts(obj) {
+    const model = treeModel(obj);
+
+    return {
+        model,
+        puffs: model.puffs.map((p) => ({ ...p, e: model.lean.e + p.e, n: model.lean.n + p.n })),
+        limbs: model.limbs.map((limb) => ({ ...limb, e: model.lean.e + limb.e, n: model.lean.n + limb.n })),
+    };
+}
+
+/**
  * Where a tree's trunk ends (metres up). Palms and shade trees: at their fronds or limbs. A crown of leaf
  * clumps: up into the middle of the clump over the trunk (the first one), so the trunk never stops short of
  * the leaves when the lowest clumps hang off to the side.

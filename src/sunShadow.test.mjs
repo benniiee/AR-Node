@@ -204,6 +204,8 @@ test('a wall is behind a building when the building stands south of it (the view
     // A tree whose base is a little too far north still has its crown reaching back over the roof.
     assert.equal(wallBehindBuilding(ll(7, 12), ll(7, 12), [hall]), false, 'base too far for the roof alone');
     assert.equal(wallBehindBuilding(ll(7, 12), ll(7, 12), [hall], 6), true, 'its crown reaches over the roof');
+    assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [hall], 0, 14), false, 'a taller tree remains above the building');
+    assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [hall], 0, 6), true, 'a shorter tree stays behind the building');
     assert.equal(wallBehindBuilding(ll(30, -20), ll(30, 20), [hall]), false, 'beside it');
     assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [{ ...hall, status: 'planned' }]), false, 'a planned building is not drawn');
 });

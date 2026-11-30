@@ -34,7 +34,15 @@ export default function TooltipLayer() {
             }
             return el.dataset.tip || '';
         };
-        const findHost = (target) => (target instanceof Element ? target.closest('[title], [data-tip]') : null);
+        // Avoid `instanceof Element/Node` here. The production bundle contains
+        // application symbols with those names, and browser/iframe targets can
+        // come from a different realm anyway. DOM capability checks are safer
+        // and avoid a pre-initialization collision before either app mounts.
+        const findHost = (target) => (
+            target && typeof target.closest === 'function'
+                ? target.closest('[title], [data-tip]')
+                : null
+        );
         const show = (el, delay) => {
             const text = tipText(el);
             clearTimeout(timer);
@@ -57,7 +65,7 @@ export default function TooltipLayer() {
             if (el) show(el, HOVER_DELAY); else if (host) hide();
         };
         const onOut = (e) => {
-            if (host && !(e.relatedTarget instanceof Node && host.contains(e.relatedTarget))) hide();
+            if (host && !(e.relatedTarget && typeof host.contains === 'function' && host.contains(e.relatedTarget))) hide();
         };
         const onFocus = (e) => {
             const el = findHost(e.target);

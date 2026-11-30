@@ -9,9 +9,10 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, trunkTopM, seededRandom, shedRoof, gateEnds, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
+import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, gateEnds, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
+import { buildStudioItemGroup } from './buildingItems3D';
 import { vehicleModel } from '../../parkingVehicles.js';
 
 // ── The route in 3D (/map → "Route in 3D") ───────────────────────────
@@ -1122,27 +1123,20 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
     const canopyMat = new THREE.MeshStandardMaterial({ color: entrance.color, roughness: 0.6 });
     const concrete = new THREE.MeshStandardMaterial({ color: 0xb9b5ac, roughness: 0.95 });
     const steel = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, roughness: 0.4, metalness: 0.6 });
-    // The doors themselves: glass, timber, sliding, double wood, arched, steel or roll-up (Building Studio).
-    const defaultDoorHex = entrance.door === 'wood' || entrance.door === 'double_wood'
-        ? '#6b4a2f'
-        : entrance.door === 'sliding'
-            ? '#26404f'
-            : entrance.door === 'steel'
-                ? '#6f757c'
-                : entrance.door === 'roll_up'
-                    ? '#9aa3a8'
-                    : DEFAULT_DOOR;
-    // Glazed doors use neutral translucent glass regardless of a department
-    // accent colour; green belongs to route/destination guidance, not doors.
-    const isGlazedDoor = entrance.door === 'glass' || entrance.door === 'sliding' || entrance.door === 'arched';
-    const doorColor = isGlazedDoor ? 0xb9d9e2 : (entrance.doorColor || defaultDoorHex);
-    const doorMat = new THREE.MeshStandardMaterial({
-        color: doorColor,
-        roughness: isGlazedDoor ? 0.28 : (entrance.door === 'steel' || entrance.door === 'roll_up' ? 0.45 : 0.8),
-        metalness: entrance.door === 'wood' || entrance.door === 'double_wood' ? 0.05 : (entrance.door === 'steel' || entrance.door === 'roll_up' ? 0.45 : 0.25),
-        side: THREE.DoubleSide,
-        ...(isGlazedDoor ? { transparent: true, opacity: studio ? 0.16 : 0.24, depthWrite: false } : {}),
-    });
+    // Use the exact same procedural door item as Building Studio. This keeps
+    // the transparent glass, jambs, stile, handles, arch and wood/steel details
+    // identical between the studio preview and route destination buildings.
+    const doorType = {
+        glass: 'door_glass',
+        wood: 'door_wood',
+        sliding: 'door_sliding',
+        double_wood: 'door_double_wood',
+        arched: 'door_arched',
+        steel: 'door_steel',
+        roll_up: 'door_roll_up',
+    }[entrance.door] || 'door_glass';
+    const doorColor = entrance.doorColor || (doorType === 'door_wood' || doorType === 'door_double_wood' ? '#6b4a2f' : null);
+    const doorAccent = entrance.color || null;
     doors.forEach((door, i) => {
         const len = Math.hypot(door.b.x - door.a.x, door.b.z - door.a.z) || 1;
         const d = { x: (door.b.x - door.a.x) / len, z: (door.b.z - door.a.z) / len };
@@ -1151,15 +1145,18 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
         const c = { x: (door.a.x + door.b.x) / 2, z: (door.a.z + door.b.z) / 2 };
         const turn = Math.atan2(-d.z, d.x);
         const canopyY = DOOR_HEIGHT_M + 0.45;
-        // The doorway itself, sitting in the wall opening (or slightly proud on solid exterior).
-        const doorway = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_HEIGHT_M), doorMat);
-        const offsetOut = studio ? 0.01 : 0.04;
-        doorway.position.set(c.x + n.x * offsetOut, DOOR_HEIGHT_M / 2, c.z + n.z * offsetOut);
-        doorway.lookAt(doorway.position.x + n.x, doorway.position.y, doorway.position.z + n.z);
-        if (studio) {
-            doorway.userData.studioDoorIndex = i;
-        }
-        into.add(doorway);
+        const doorGroup = buildStudioItemGroup({
+            type: doorType,
+            width_m: len,
+            height_m: DOOR_HEIGHT_M,
+            depth_m: doorType === 'door_roll_up' ? 0.22 : 0.16,
+            color: doorColor,
+            accent: doorAccent,
+        });
+        doorGroup.position.set(c.x + n.x * 0.03, 0, c.z + n.z * 0.03);
+        doorGroup.rotation.y = Math.atan2(n.x, n.z);
+        if (studio) doorGroup.userData.studioDoorIndex = i;
+        into.add(doorGroup);
         if (studio && studio.selectedDoorIndex === i) {
             const selBox = new THREE.Mesh(
                 new THREE.BoxGeometry(len + 0.16, DOOR_HEIGHT_M + 0.12, 0.22),
@@ -1168,31 +1165,6 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
             selBox.position.set(c.x + n.x * 0.1, DOOR_HEIGHT_M / 2, c.z + n.z * 0.1);
             selBox.rotation.y = turn;
             into.add(selBox);
-        }
-        if (entrance.door === 'roll_up') {
-            const hood = new THREE.Mesh(new THREE.BoxGeometry(len + 0.12, 0.26, 0.24), new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.6 }));
-            hood.position.set(c.x + n.x * 0.12, DOOR_HEIGHT_M - 0.12, c.z + n.z * 0.12);
-            hood.rotation.y = turn;
-            into.add(hood);
-        } else {
-            // The meeting stile between the leaves, and pull handles / details per style.
-            const stile = new THREE.Mesh(new THREE.BoxGeometry(0.07, DOOR_HEIGHT_M * 0.92, 0.05), steel);
-            stile.position.set(c.x + n.x * 0.1, DOOR_HEIGHT_M * 0.48, c.z + n.z * 0.1);
-            stile.rotation.y = turn;
-            into.add(stile);
-            if (entrance.door === 'sliding' || entrance.door === 'double_wood') {
-                for (const side of [-1, 1]) {
-                    const pull = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.7, 0.05), steel);
-                    pull.position.set(c.x + n.x * 0.14 + d.x * 0.22 * side, 1.05, c.z + n.z * 0.14 + d.z * 0.22 * side);
-                    into.add(pull);
-                }
-            }
-            if (entrance.door === 'arched') {
-                const archBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.1, 0.12, 0.14), concrete);
-                archBar.position.set(c.x + n.x * 0.08, DOOR_HEIGHT_M + 0.06, c.z + n.z * 0.08);
-                archBar.rotation.y = turn;
-                into.add(archBar);
-            }
         }
         if (entrance.steps) {
             // Two shallow steps up to the threshold, as most of the campus blocks have.
@@ -1625,6 +1597,20 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 group.add(line);
             }
         }
+        // A destination route should still show the building as a real solid
+        // exterior. The cutaway floor slabs remain visible inside it, but the
+        // outline-only shell is not useful as the destination landmark.
+        if (destFloor !== null && b.status !== 'planned') {
+            drawBuildingExterior(group, {
+                ring,
+                height: buildingHeightM(b),
+                floors: b.floors,
+                look: appearanceOf(b),
+                doors: doorFrames(b.polygon, b.doors).map((d) => ({
+                    a: xz(d.a.lat, d.a.lng), b: xz(d.b.lat, d.b.lng), normalDeg: d.normalDeg, edge: d.edge,
+                })),
+            });
+        }
         const name = screenLabel(b.short_name || b.name, { bg: '#16161b', fg: '#ffffff', icon: 'building', border: 'rgba(255, 255, 255, 0.28)' }, 0.05);
         const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length;
         const cz = ring.reduce((s, p) => s + p.z, 0) / ring.length;
@@ -1878,7 +1864,8 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             const base = xz(o.latitude, o.longitude);
             const rotY = -((Number(o.rotation_deg) || 0) * Math.PI) / 180;
             if (o.kind === 'tree') {
-                const m = treeModel(o);
+                const visual = treeVisualParts(o);
+                const m = visual.model;
                 const leaf = leafMats[Math.floor(seededRandom((Number(o.seed) || 1) + 3)() * leafMats.length)];
                 const topU = trunkTopM(m);
                 if (m.stems.length) {
@@ -1921,17 +1908,17 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 } else {
                     // A shade tree's limbs: tapered branches from the top of the trunk out to each clump.
                     const top = new THREE.Vector3(base.x + m.lean.e, m.trunkH, base.z - m.lean.n);
-                    for (const l of m.limbs) {
-                        const d = new THREE.Vector3(base.x + m.lean.e + l.e, l.u, base.z - m.lean.n - l.n).sub(top);
+                     for (const l of visual.limbs) {
+                         const d = new THREE.Vector3(base.x + l.e, l.u, base.z - l.n).sub(top);
                         const len = d.length();
                         const limb = new THREE.Mesh(new THREE.CylinderGeometry(m.trunkR * 0.25, m.trunkR * 0.55, len, 6), trunkMat);
                         limb.position.copy(top).addScaledVector(d, 0.5);
                         limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
                         group.add(limb);
                     }
-                    for (const p of m.puffs) {
-                        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(p.r, 1), leaf);
-                        puff.position.set(base.x + m.lean.e + p.e, p.u, base.z - m.lean.n - p.n);
+                     for (const p of visual.puffs) {
+                         const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(p.r, 1), leaf);
+                         puff.position.set(base.x + p.e, p.u, base.z - p.n);
                         // Shade trees' clumps are flat layers of leaves; other crowns are rounder.
                         puff.scale.y = m.limbs.length ? 0.6 : 0.85;
                         group.add(puff);

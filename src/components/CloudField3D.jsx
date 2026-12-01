@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { cloudDeck, cloudShape, cloudSkyMode, seededRandom } from '../cloudSky';
 import { CAMPUS_CENTER, campusLatLngBounds } from '../campusMap';
 import { sunPosition } from '../sunShadow';
+import { isDue, renderPixelRatio } from '../framePacing';
 
 /**
  * The real-time 3D sky over the 2D map.
@@ -506,7 +507,7 @@ export default function CloudField3D({ weather, mapRef }) {
                 }
                 width = cssWidth;
                 height = cssHeight;
-                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.setPixelRatio(renderPixelRatio());
                 renderer.setSize(width, height, false);
                 canvas.style.width = `${width}px`;
                 canvas.style.height = `${height}px`;
@@ -586,24 +587,32 @@ export default function CloudField3D({ weather, mapRef }) {
 
             let raf = 0;
             let last = performance.now();
+            // The last frame that actually drew: the sky is paced to TARGET_FPS (framePacing.js) rather
+            // than the screen's refresh rate, which halves the fill and the JS behind a decorative layer.
+            let paced = -Infinity;
             let lastSunAt = 0;
             let renderedMode = '';
 
             const frame = (now) => {
                 raf = window.requestAnimationFrame(frame);
-                const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
-                last = now;
                 const current = modeRef.current;
                 // Mid-zoom Leaflet already moved the map to the new zoom while the screen still shows
                 // the animated in-between state: drawing now would land at the wrong scale. The canvas
                 // keeps its old drawing, scaled by the transform, exactly like the tiles do.
                 if (document.hidden || !width || !height || animating) {
+                    // Skipped time is dropped, not banked: coming back to a hidden tab must not jump
+                    // the clouds a minute down the wind.
+                    last = now;
                     return;
                 }
                 // Reduced motion keeps the sky still: draw again only when the weather changes.
                 if (reduceMotion && current === renderedMode) {
                     return;
                 }
+                if (!isDue(now, paced)) return;
+                paced = now;
+                const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
+                last = now;
                 renderedMode = current;
 
                 // The sun moves slowly: four times a minute is plenty, and it keeps the sun maths

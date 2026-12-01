@@ -14,6 +14,7 @@ import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
 import { vehicleModel } from '../../parkingVehicles.js';
+import { isDue } from '../framePacing';
 
 // ── The route in 3D (/map → "Route in 3D") ───────────────────────────
 // For a student who wants a closer look than the 2.5D map gives: the
@@ -2329,6 +2330,9 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
         scene.add(group);
         const s = {
             raf: 0, dirty: true, az: 0.5, el: 0.62, dist: 60, target: new THREE.Vector3(), pointers: new Map(), pinch: 0, base: 60,
+            // The last frame that drew: the scene is paced to TARGET_FPS (framePacing.js), so an
+            // orbiting camera or a turning crane cannot hold the GPU at the screen's full rate.
+            paced: -Infinity,
             // Free roam: keys held (W A S D / arrows, Shift = faster) and the
             // phone joystick ({ x, y } in -1..1, y up = forward).
             keys: new Set(), joy: { x: 0, y: 0 }, last: 0, home: new THREE.Vector3(),
@@ -2378,6 +2382,8 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
         const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const loop = (now = 0) => {
             s.raf = requestAnimationFrame(loop);
+            if (!isDue(now, s.paced)) return;
+            s.paced = now;
             const dt = s.last ? Math.min(0.05, (now - s.last) / 1000) : 0;
             s.last = now;
             roam(dt);

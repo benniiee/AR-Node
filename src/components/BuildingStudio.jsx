@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { C, RADIUS } from '../uiTokens';
 import { disposeTree } from './StairPreview3D';
 import { buildScene, animateCranes } from './RouteModel3D';
+import { isDue } from '../framePacing';
 import { confirmAction } from './ConfirmDialog';
 import { buildingHeightM } from '../sunShadow';
 import { polygonCentroid } from '../campusGeometry';
@@ -83,6 +84,9 @@ function StudioView({
         const raycaster = new THREE.Raycaster();
         const s = {
             renderer, scene, camera, group, raf: 0, dirty: true, az: 0.6, el: 0.32, dist: 60, fit: 60,
+            // Paced to TARGET_FPS (framePacing.js): a turning crane or a held key redraws the
+            // whole campus model, and the screen's full refresh rate buys nothing there.
+            paced: -Infinity,
             target: new THREE.Vector3(), pointers: new Map(), pinch: 0, down: null,
             ring: [], ccw: true, height: 3.2, levels: 1, storeyH: 3.2, roofRise: 0, cx: 0, cz: 0,
             originLL: null, polygon: null, doors: [],
@@ -105,6 +109,8 @@ function StudioView({
         resize();
         const loop = (now = performance.now()) => {
             s.raf = requestAnimationFrame(loop);
+            if (!isDue(now, s.paced)) return;
+            s.paced = now;
             const dt = Math.min(0.05, Math.max(0.001, (now - s.lastFrame) / 1000));
             s.lastFrame = now;
             if (s.keys.size > 0) {

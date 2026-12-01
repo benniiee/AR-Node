@@ -32,6 +32,7 @@ import {
 } from './campusObjects.js';
 import { arrowsAlong, startBearing } from './routeArrows.js';
 import { appearanceOf, roofLayers, roofColorOf, BAY_M } from './buildingAppearance.js';
+import { isDue } from './framePacing.js';
 import {
     sunPosition, shadowRings, buildingHeightM, shadowOpacity, penumbraLayers, shadowColor,
     roofLiftM, visibleWalls, wallLight, insetPolygon, parapetShadowQuads, edgesWithNormals, roofLight,
@@ -571,10 +572,12 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
     const reduce = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (cranes?.length && !reduce && typeof window !== 'undefined') {
         let raf = 0;
-        let lastTick = 0;
+        let lastTick = -Infinity;
+        // The cranes are a few degrees of slew: TARGET_FPS is plenty, and a drifting roof crane
+        // must not cost the map a full frame budget (framePacing.js).
         const step = (now) => {
             raf = window.requestAnimationFrame(step);
-            if (!layer._map || document.hidden || now - lastTick < 48) return;
+            if (!layer._map || document.hidden || !isDue(now, lastTick)) return;
             lastTick = now;
             const sec = now / 1000;
             for (const update of cranes) update(sec);

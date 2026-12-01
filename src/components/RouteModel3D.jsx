@@ -674,6 +674,11 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, shirt: 0x475569, action: 'lunch' }, {
             action: 'lunch', pos: lunchPos, y: 0, yaw: Math.atan2(cx - lunchPos.x, cz - lunchPos.z) + 0.5,
         });
+
+        // Place everyone where the clock would put them straight away. The meshes are built at the
+        // origin and only ever moved by animateCranes(), so without this first pass the whole crew
+        // stands in one spot until the loop runs — and for ever when reduced motion stops the loop.
+        animateCranes(into, 0);
     }
 }
 
@@ -2329,6 +2334,9 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
         const group = new THREE.Group();
         scene.add(group);
         const s = {
+            // `group` is what animateCranes() drives: without it here the loop animated `undefined`, so
+            // the cranes never slewed and every construction worker stood at the scene origin.
+            group,
             raf: 0, dirty: true, az: 0.5, el: 0.62, dist: 60, target: new THREE.Vector3(), pointers: new Map(), pinch: 0, base: 60,
             // The last frame that drew: the scene is paced to TARGET_FPS (framePacing.js), so an
             // orbiting camera or a turning crane cannot hold the GPU at the screen's full rate.

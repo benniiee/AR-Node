@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { C } from '../uiTokens';
-import { buildScene, person, ROUTE } from './RouteModel3D';
+import { buildScene, animateCranes, person, ROUTE } from './RouteModel3D';
 import { floorOf } from '../floors';
 import { disposeTree } from './StairPreview3D';
 import { sunPosition } from '../sunShadow';
@@ -169,6 +169,9 @@ export default function FollowView3D({
             return null;
         };
 
+        // Reduced motion keeps the campus still: no crane slewing, no walking workers.
+        const reduceMotion = typeof window !== 'undefined'
+            && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
         let last = 0;
         const loop = (now = 0) => {
             s.raf = requestAnimationFrame(loop);
@@ -327,6 +330,10 @@ export default function FollowView3D({
                 // Look a little ahead of you, so more of the way forward is on screen.
                 camera.lookAt(s.pos.x - back.x * LOOK_AHEAD, s.pos.y, s.pos.z - back.z * LOOK_AHEAD);
             }
+            // Cranes and construction workers keep working while you walk past: the same animation the
+            // 2.5D map and the 3D route view run, so nobody is frozen mid-stride here. This view redraws
+            // every frame anyway, so there is no dirty flag to set.
+            if (!reduceMotion) animateCranes(s.world, now / 1000);
             renderer.render(scene, camera);
         };
         loop();

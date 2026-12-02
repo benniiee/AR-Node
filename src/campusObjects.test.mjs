@@ -261,3 +261,25 @@ test('a wall along an opening is cut only between the pillars', () => {
     const far = { group_id: 2, coordinates: [pt(-20, 5), pt(20, 5)] };
     assert.equal(bordersWithGates([far], [gate]).length, 1);
 });
+
+test('a pond is a closed wall for the router, and its fish stay in the water', async () => {
+    const { pondBarriers, pondFish, fishAt, pondFromPoints } = await import('./campusObjects.js');
+    const { pointInPolygon } = await import('./campusGeometry.js');
+    const { fromLocalMeters } = await import('./geo.js');
+    const ll = (e, n) => { const p = fromLocalMeters(6.913, 122.061, e, n); return { lat: p.latitude, lng: p.longitude }; };
+    // An L-shaped pond, 10 m by 8 m with a corner cut out.
+    const pond = { id: 4, seed: 11, ...pondFromPoints([ll(0, 0), ll(10, 0), ll(10, 4), ll(4, 4), ll(4, 8), ll(0, 8)]) };
+    assert.equal(pondFromPoints([ll(0, 0), ll(1, 1)]), null, 'three points at least');
+    const [barrier] = pondBarriers([pond, { id: 5, kind: 'tree', latitude: 6.9, longitude: 122 }]);
+    assert.equal(barrier.coordinates.length, 7, 'closed: back to its first point');
+    assert.deepEqual(barrier.coordinates[0], barrier.coordinates[6]);
+    const fish = pondFish(pond);
+    assert.ok(fish.length >= 2, 'some fish');
+    assert.deepEqual(pondFish(pond), fish, 'same pond, same fish');
+    for (const f of fish) {
+        for (let t = 0; t < 60; t += 0.7) {
+            const at = fishAt(f, t);
+            assert.ok(pointInPolygon(at.lat, at.lng, pond.polygon), 'in the water');
+        }
+    }
+});

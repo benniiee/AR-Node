@@ -34,7 +34,7 @@ class CampusObject extends Model
     use HasFactory;
 
     /** The kinds of object (src/campusObjects.js OBJECT_KINDS). */
-    public const KINDS = ['tree', 'bench', 'shed', 'gate', 'parking'];
+    public const KINDS = ['tree', 'bench', 'shed', 'gate', 'parking', 'pond'];
 
     /** A tree's shape (src/campusObjects.js TREE_FORMS). */
     public const TREE_FORMS = ['round', 'spreading', 'canopy', 'tall', 'palm', 'banana'];
@@ -45,7 +45,7 @@ class CampusObject extends Model
     /** How a gate looks (src/campusObjects.js GATE_STYLES); null means plain. */
     public const GATE_STYLES = ['plain', 'framed', 'arch', 'twin'];
 
-    protected $fillable = ['kind', 'name', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed', 'parking_cars', 'opening_hours', 'access', 'guardhouse', 'style', 'sign_text'];
+    protected $fillable = ['kind', 'name', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'polygon', 'form', 'seed', 'parking_cars', 'opening_hours', 'access', 'guardhouse', 'style', 'sign_text'];
 
     /**
      * @return array<string, string>
@@ -54,6 +54,7 @@ class CampusObject extends Model
     {
         return [
             'latitude' => 'float',
+            'polygon' => 'array',
             'longitude' => 'float',
             'rotation_deg' => 'float',
             'height_m' => 'float',

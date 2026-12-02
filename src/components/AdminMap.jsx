@@ -13,7 +13,7 @@ import { C, TYPE, PANEL_RADIUS, RADIUS, MAP_ZOOM_CSS, ELEVATION, PILL, TAP } fro
 import { usePresence, useHold, Collapse } from '../motion';
 import { IDLE, TOOL_ADD, TOOL_MOVE, TOOL_PIN, TOOL_WALLS, TOOL_BUILDING, TOOL_PATHWAY, TOOL_BRIDGE, TOOL_AREA, TOOL_AREAS, TOOL_OBJECTS, resolveTool, resolveMode, surfaceFor } from '../toolState';
 import ObjectPalette from './ObjectPalette';
-import { bordersWithGates, objectDefaults, snapGateToWall, snapGateEnd, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
+import { bordersWithGates, pondBarriers, pondFromPoints, objectDefaults, snapGateToWall, snapGateEnd, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
 import CampusEditor, { CAMPUS_EDITOR_CSS } from './CampusEditor';
 import CampusAreaEditor from './CampusAreaEditor';
 import QrSheet from './QrSheet';
@@ -322,6 +322,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     // Building Studio: the building being dressed (its id), or null.
     const [studioId, setStudioId] = useState(null);
     const [objectKind, setObjectKind] = useState('tree');
+    // A pond being drawn in the Objects tool: the points tapped round its edge so far.
+    const [pondPoints, setPondPoints] = useState([]);
     const [objectDraft, setObjectDraft] = useState(null);
     // Parking workflow: select a car model in the lot editor, then tap its exact stall on the map.
     const [parkingCarType, setParkingCarType] = useState(null);
@@ -336,6 +338,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         ? campusObjects.map((o) => (o.id === objectDraft.id ? objectDraft : o))
         : campusObjects), [campusObjects, objectDraft]);
     const walls = useMemo(() => bordersWithGates(borders, shownObjects), [borders, shownObjects]);
+    // What routes go round: the walls, and the ponds (water, not drawn as walls).
+    const routeWalls = useMemo(() => [...walls, ...pondBarriers(shownObjects)], [walls, shownObjects]);
     const [campusFilter, setCampusFilter] = useState(() => {
         try { return localStorage.getItem('admin_campus_filter') || 'all'; } catch { return 'all'; }
     });
@@ -650,13 +654,13 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             userLocation.latitude,
             userLocation.longitude,
             0,
-            walls,
+            routeWalls,
             // Closed buildings (opening hours, now) are walked around, as on /map.
             { buildings, bridges, links, pathways, closedBuildingIds: closedBuildingIds(buildings, new Date(), closures) },
         );
         setRouteResult(result);
         drawRoute(result);
-    }, [userLocation, selectedDestination, nodes, walls, drawRoute, buildings, bridges, links, pathways, closures]);
+    }, [userLocation, selectedDestination, nodes, routeWalls, drawRoute, buildings, bridges, links, pathways, closures]);
     const loadData = useCallback(async () => {
         try {
             const nodesData = await api.getNodes();
@@ -1103,6 +1107,12 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             onMove: tool === TOOL_OBJECTS ? (lat, lng) => {
                 setObjectDraft((d) => {
                     if (!d) return d;
+                    // A pond moves whole: every point of its outline by the same step as its middle.
+                    if (d.kind === 'pond') {
+                        const dLat = lat - +d.latitude;
+                        const dLng = lng - +d.longitude;
+                        return { ...d, latitude: lat, longitude: lng, polygon: (d.polygon || []).map((q) => ({ lat: +q.lat + dLat, lng: +q.lng + dLng })) };
+                    }
                     const spot = objectSpot(d.kind, lat, lng);
                     return spot ? { ...d, ...spot } : d;
                 });
@@ -1146,6 +1156,13 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                 return;
             }
             const kind = objectDraft ? objectDraft.kind : objectKind;
+            // A new pond: each tap adds a point round its edge (Finish pond saves it).
+            if (!objectDraft && kind === 'pond') {
+                setPondPoints((pts) => [...pts, { lat: e.latlng.lat, lng: e.latlng.lng }]);
+                return;
+            }
+            // An open pond is reshaped by its corners and moved by its handle, not by tapping the map.
+            if (objectDraft?.kind === 'pond') return;
             const spot = objectSpot(kind, e.latlng.lat, e.latlng.lng);
             if (!spot) return;
             if (objectDraft) { setObjectDraft((d) => ({ ...d, ...spot })); return; }
@@ -1165,6 +1182,34 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tool, objectKind, objectDraft, parkingCarType, borders]);
 
+    // The pond being drawn: its points and a dashed outline, closed back to the first point.
+    useEffect(() => {
+        const map = mapInstance.current;
+        if (!map || tool !== TOOL_OBJECTS || !pondPoints.length) return undefined;
+        const draft = L.layerGroup().addTo(map);
+        const latlngs = pondPoints.map((q) => [q.lat, q.lng]);
+        (pondPoints.length >= 3 ? L.polygon : L.polyline)(latlngs, {
+            color: '#38bdf8', weight: 2.5, dashArray: '6 5', fillColor: '#2f7fa3', fillOpacity: 0.35, interactive: false,
+        }).addTo(draft);
+        for (const q of pondPoints) {
+            L.circleMarker([q.lat, q.lng], { radius: 5, color: '#ffffff', weight: 2, fillColor: '#0284c7', fillOpacity: 1, interactive: false }).addTo(draft);
+        }
+        return () => { draft.remove(); };
+    }, [tool, pondPoints]);
+    const finishPond = async () => {
+        const pond = pondFromPoints(pondPoints);
+        if (!pond) return;
+        try {
+            const created = await api.createCampusObject(pond);
+            setCampusObjects((list) => [...list, created]);
+            setPlacedIds((ids) => [...ids, created.id]);
+            setPondPoints([]);
+            setObjectNote('Pond added. Routes go round it. Tap it to reshape or move it.');
+        } catch (err) {
+            onError(err.message);
+        }
+    };
+
     const startObjects = () => {
         cancelWallEdit();
         setCampusEdit(null);
@@ -1177,6 +1222,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         setParkingCarType(null);
         setObjectNote(null);
         setPlacedIds([]);
+        setPondPoints([]);
         mapInstance.current?.closePopup();
         setTool(TOOL_OBJECTS);
         // A fresh list: an object removed elsewhere (another admin, a reseed) must not stay selectable here.
@@ -1764,7 +1810,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             setRouteResult(null);
 
             try {
-                const result = computeRoute(nodes, nodeId, userLocation.latitude, userLocation.longitude, 0, walls, { buildings, bridges, links, pathways, closedBuildingIds: closedBuildingIds(buildings, new Date(), closures) });
+                const result = computeRoute(nodes, nodeId, userLocation.latitude, userLocation.longitude, 0, routeWalls, { buildings, bridges, links, pathways, closedBuildingIds: closedBuildingIds(buildings, new Date(), closures) });
                 setRouteResult(result);
                 drawRoute(result);
             } catch (err) {
@@ -1821,7 +1867,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             delete window.__editWall;
         };
     // Everything the handlers read, or a click runs an old copy (it refused CCS staff their own lab before the buildings loaded).
-    }, [loadData, onError, nodes, userLocation, borders, drawRoute, mode, buildings, bridges, links, pathways, isAdmin, myDeptId, myId]);
+    }, [loadData, onError, nodes, userLocation, borders, routeWalls, drawRoute, mode, buildings, bridges, links, pathways, isAdmin, myDeptId, myId]);
 
     // Popup buttons on buildings and pathways (re-bound every render so they
     // always see the current lists).
@@ -3374,14 +3420,17 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                     <ObjectPalette
                         count={campusObjects.length}
                         placeKind={objectKind}
-                         onPlaceKind={(k) => { setObjectKind(k); setObjectNote(null); }}
+                         onPlaceKind={(k) => { setObjectKind(k); setObjectNote(null); setPondPoints([]); }}
+                        pondPointCount={pondPoints.length}
+                        onUndoPondPoint={() => setPondPoints((pts) => pts.slice(0, -1))}
+                        onFinishPond={finishPond}
                         selected={objectDraft}
                         campus={{ objects: shownObjects, buildings, pathways, bridges }}
                         onChange={(patch) => setObjectDraft((d) => ({ ...d, ...patch }))}
                         onSave={saveObject}
                         onDelete={removeObject}
                          onDeselect={() => { setObjectDraft(null); setObjectNote(null); setParkingCarType(null); }}
-                         onDone={() => { setObjectDraft(null); setObjectNote(null); setParkingCarType(null); setPlacedIds([]); setTool(IDLE); }}
+                         onDone={() => { setObjectDraft(null); setObjectNote(null); setParkingCarType(null); setPlacedIds([]); setPondPoints([]); setTool(IDLE); }}
                         placedCount={placedIds.length}
                         onUndo={undoPlaced}
                         onCancel={cancelPlaced}

@@ -248,6 +248,8 @@ class MapSnapshot
                     'height_m' => $o->height_m,
                     'width_m' => $o->width_m,
                     'length_m' => $o->length_m,
+                    // A pond's outline; null for everything else.
+                    'polygon' => $o->polygon,
                     'form' => $o->form,
                     'seed' => $o->seed,
                     'parking_cars' => $o->parking_cars ?? [],

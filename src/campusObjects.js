@@ -14,6 +14,8 @@ export const OBJECT_KINDS = [
     { value: 'shed', label: 'Shed', defaults: { width_m: 3, length_m: 4, height_m: 2.6 } },
     { value: 'gate', label: 'Gate', defaults: { width_m: 4, height_m: 2.6 } },
     { value: 'parking', label: 'Parking', defaults: { width_m: 16, length_m: 20 } },
+    // Drawn point by point (its outline), not placed with one tap: see pondFromPoints.
+    { value: 'pond', label: 'Pond', defaults: {} },
 ];
 
 /** Who a gate is for (app/Models/CampusObject.php GATE_ACCESS); empty means everyone. */
@@ -765,4 +767,122 @@ export function gateBarriers(gates) {
         group_id: 60000 + i,
         coordinates: gateEnds(g).map((q) => ({ lat: q.lat, lng: q.lng })),
     }));
+}
+
+// ── Ponds: water with fish, drawn as an outline like a building ──────────
+
+/** A pond's outline as {lat, lng} points (none for anything else, or fewer than three points). */
+export function pondRing(o) {
+    const ring = o?.kind === 'pond' && Array.isArray(o.polygon)
+        ? o.polygon.filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lng)).map((p) => ({ lat: +p.lat, lng: +p.lng }))
+        : [];
+    return ring.length >= 3 ? ring : [];
+}
+
+/** A new pond from the points tapped round it: its outline, and its middle as its position. */
+export function pondFromPoints(points) {
+    const ring = (points || []).map((p) => ({ lat: +p.lat, lng: +p.lng }));
+    if (ring.length < 3) return null;
+    const lat = ring.reduce((sum, p) => sum + p.lat, 0) / ring.length;
+    const lng = ring.reduce((sum, p) => sum + p.lng, 0) / ring.length;
+    return { ...objectDefaults('pond'), polygon: ring, latitude: lat, longitude: lng };
+}
+
+/**
+ * The ponds' edges as closed walls for the router (borders with group ids from 70000 up): nobody walks
+ * through water, so routes go round it. Not drawn as walls: only the router gets these.
+ */
+export function pondBarriers(objects) {
+    return (objects || []).filter((o) => o?.kind === 'pond').flatMap((o) => {
+        const ring = pondRing(o);
+        return ring.length ? [{ group_id: 70000 + Number(o.id || 0), coordinates: [...ring, ring[0]] }] : [];
+    });
+}
+
+/** Is the point (east, north metres) inside the ring (same metres)? */
+function insideRing(e, n, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+        const [ei, ni] = ring[i];
+        const [ej, nj] = ring[j];
+        if ((ni > n) !== (nj > n) && e < ((ej - ei) * (n - ni)) / (nj - ni) + ei) inside = !inside;
+    }
+    return inside;
+}
+
+/** Metres from (east, north) to the nearest edge of the ring. */
+function edgeDistance(e, n, ring) {
+    let best = Infinity;
+    for (let i = 0; i < ring.length; i += 1) {
+        const [ax, ay] = ring[i];
+        const [bx, by] = ring[(i + 1) % ring.length];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const t = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / (dx * dx + dy * dy || 1)));
+        best = Math.min(best, Math.hypot(ax + t * dx - e, ay + t * dy - n));
+    }
+    return best;
+}
+
+/**
+ * The fish in a pond: each swims an oval loop round its own spot, small enough to stay in the water
+ * (clear of every edge), at its own pace and direction. Same pond, same fish (its seed). More water,
+ * more fish (one per 12 m², 2 to 9). Positions come from fishAt.
+ * @returns {Array<{ centre: {lat:number, lng:number}, rx: number, ry: number, tilt: number, speed: number, phase: number, size: number, color: string }>}
+ */
+export function pondFish(o) {
+    const ring = pondRing(o);
+    if (!ring.length) return [];
+    const lat0 = ring[0].lat;
+    const lng0 = ring[0].lng;
+    const local = ring.map((p) => toLocalMeters(p.lat, p.lng, lat0, lng0));
+    let area = 0;
+    for (let i = 0; i < local.length; i += 1) {
+        const [x1, y1] = local[i];
+        const [x2, y2] = local[(i + 1) % local.length];
+        area += x1 * y2 - x2 * y1;
+    }
+    area = Math.abs(area) / 2;
+    const xs = local.map((q) => q[0]);
+    const ys = local.map((q) => q[1]);
+    const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const rand = seededRandom((Number(o.seed) || Number(o.id) || 1) * 13 + 5);
+    const count = Math.max(2, Math.min(9, Math.round(area / 12)));
+    const colors = ['#f97316', '#fb923c', '#f8fafc', '#facc15', '#ef4444'];
+    const fish = [];
+    for (let tries = 0; fish.length < count && tries < count * 40; tries += 1) {
+        const e = minX + rand() * (maxX - minX);
+        const n = minY + rand() * (maxY - minY);
+        if (!insideRing(e, n, local)) continue;
+        // The loop's reach: well inside the edge, the fish's own length included.
+        const room = edgeDistance(e, n, local) - 0.45;
+        if (room < 0.25) continue;
+        const r = Math.min(room, 0.6 + rand() * 2.4);
+        const c = fromLocalMeters(lat0, lng0, e, n);
+        fish.push({
+            centre: { lat: c.latitude, lng: c.longitude },
+            rx: r, ry: r * (0.45 + rand() * 0.4), tilt: rand() * Math.PI,
+            speed: (0.35 + rand() * 0.5) * (rand() < 0.5 ? -1 : 1), phase: rand() * Math.PI * 2,
+            size: 0.35 + rand() * 0.25, color: colors[Math.floor(rand() * colors.length)],
+        });
+    }
+    return fish;
+}
+
+/**
+ * Where a fish is at `timeSec`: its position, and the compass bearing it swims towards (degrees,
+ * 0 = north), round its oval at `speed` metres a second (negative: the other way round).
+ */
+export function fishAt(f, timeSec) {
+    const perimeter = Math.PI * (f.rx + f.ry);
+    const a = f.phase + (f.speed * timeSec * 2 * Math.PI) / Math.max(0.5, perimeter);
+    const local = (t) => {
+        const x = Math.cos(t) * f.rx;
+        const y = Math.sin(t) * f.ry;
+        return [x * Math.cos(f.tilt) - y * Math.sin(f.tilt), x * Math.sin(f.tilt) + y * Math.cos(f.tilt)];
+    };
+    const [e, n] = local(a);
+    const [e2, n2] = local(a + Math.sign(f.speed || 1) * 0.05);
+    const p = fromLocalMeters(f.centre.lat, f.centre.lng, e, n);
+    return { lat: p.latitude, lng: p.longitude, bearingDeg: ((Math.atan2(e2 - e, n2 - n) * 180) / Math.PI + 360) % 360 };
 }

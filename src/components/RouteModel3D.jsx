@@ -9,7 +9,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle } from '../campusObjects';
+import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle, pondRing, pondFish, fishAt } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
@@ -784,9 +784,21 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
 export function animateCranes(root, timeSec) {
     const cranes = root?.userData?.cranes;
     const workers = root?.userData?.workers;
+    const fish = root?.userData?.fish;
     const hasCranes = Array.isArray(cranes) && cranes.length > 0;
     const hasWorkers = Array.isArray(workers) && workers.length > 0;
-    if (!hasCranes && !hasWorkers) return false;
+    const hasFish = Array.isArray(fish) && fish.length > 0;
+    if (!hasCranes && !hasWorkers && !hasFish) return false;
+    // Pond fish: round their loops (campusObjects.fishAt), nose first, tail beating.
+    if (hasFish) {
+        for (const x of fish) {
+            const at = fishAt(x.f, timeSec);
+            const q = x.xz(at.lat, at.lng);
+            x.mesh.position.set(q.x, 0.14, q.z);
+            x.mesh.rotation.y = Math.PI / 2 - (at.bearingDeg * Math.PI) / 180;
+            x.tail.rotation.y = Math.sin(timeSec * 9 + x.f.phase) * 0.45;
+        }
+    }
     if (hasCranes) {
         for (const c of cranes) {
             const t = timeSec + c.phase;
@@ -1685,6 +1697,7 @@ function screenLabel(text, opts = {}, size = 0.05) {
  */
 export function buildScene(group, { route, buildings, links, pathways = [], bridges = [], objects = [], nodes = [], borders = [], follow = false, origin = null, look = null, studio = null }) {
     group.userData.cranes = [];
+    group.userData.fish = [];
     const path = route?.path || [];
     const byId = new Map((buildings || []).map((b) => [b.id, b]));
     const inside = new Map();
@@ -2130,6 +2143,8 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f5, roughness: 0.9 });
         const boardMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 });
         const rustRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2 });
+        const pondWaterMat = new THREE.MeshStandardMaterial({ color: 0x2f7fa3, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
+        const pondRimMat = new THREE.MeshStandardMaterial({ color: 0x9c9488, roughness: 0.95 });
         const twinRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide, flatShading: true });
         const gateRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
         // An arch's signboard: its words painted on both faces (a canvas texture), the rim plain.
@@ -2275,6 +2290,44 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 const cx = inner.reduce((s, q) => s + q.x, 0) / 4;
                 const cz = inner.reduce((s, q) => s + q.z, 0) / 4;
                 box(0.45, 0.06, (Number(o.length_m) || 4) * 0.7, woodMat, cx, 0.45, cz, rotY);
+            } else if (o.kind === 'pond') {
+                // Water a hair above the ground inside a low stone rim, with its fish (animateCranes swims them).
+                const ring = pondRing(o).map((q) => xz(q.lat, q.lng));
+                if (ring.length < 3) continue;
+                const geo = new THREE.ShapeGeometry(new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, -q.z))));
+                geo.rotateX(-Math.PI / 2);
+                const water = new THREE.Mesh(geo, pondWaterMat);
+                water.position.y = 0.06;
+                group.add(water);
+                for (let i = 0; i < ring.length; i += 1) {
+                    const a = ring[i];
+                    const b = ring[(i + 1) % ring.length];
+                    const len = Math.hypot(b.x - a.x, b.z - a.z);
+                    if (len < 0.05) continue;
+                    const rim = new THREE.Mesh(new THREE.BoxGeometry(len + 0.35, 0.22, 0.35), pondRimMat);
+                    rim.position.set((a.x + b.x) / 2, 0.11, (a.z + b.z) / 2);
+                    rim.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+                    group.add(rim);
+                }
+                if (!group.userData.fish) group.userData.fish = [];
+                for (const f of pondFish(o)) {
+                    const fishMat = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.5 });
+                    const mesh = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), fishMat);
+                    body.scale.set(f.size, f.size * 0.32, f.size * 0.42);
+                    const tail = new THREE.Group();
+                    const fin = new THREE.Mesh(new THREE.ConeGeometry(f.size * 0.2, f.size * 0.32, 4), fishMat);
+                    fin.rotation.z = Math.PI / 2;
+                    fin.position.x = -f.size * 0.16;
+                    tail.add(fin);
+                    tail.position.x = -f.size * 0.42;
+                    mesh.add(body, tail);
+                    group.add(mesh);
+                    // Placed once now, so a still scene (reduced motion) shows them in the water, not at its origin.
+                    const start = xz(fishAt(f, 0).lat, fishAt(f, 0).lng);
+                    mesh.position.set(start.x, 0.14, start.z);
+                    group.userData.fish.push({ f, mesh, tail, xz });
+                }
             } else if (o.kind === 'gate') {
                 // u: metres along the wall; v: across it (the same frame and styles as the 2.5D gate).
                 const style = gateStyle(o);

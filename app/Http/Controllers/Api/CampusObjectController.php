@@ -74,6 +74,10 @@ class CampusObjectController extends Controller
             // A parking lot can be much larger than a tree or a shed.
             'width_m' => ['sometimes', 'nullable', 'numeric', 'between:0.2,100'],
             'length_m' => ['sometimes', 'nullable', 'numeric', 'between:0.2,100'],
+            // A pond's outline, drawn point by point (its latitude / longitude is its middle).
+            'polygon' => [$kind === 'pond' ? $required : 'sometimes', 'nullable', 'array', 'min:3', 'max:200'],
+            'polygon.*.lat' => ['required_with:polygon', 'numeric', 'between:-90,90'],
+            'polygon.*.lng' => ['required_with:polygon', 'numeric', 'between:-180,180'],
             'form' => ['sometimes', 'nullable', Rule::in(CampusObject::TREE_FORMS)],
             'seed' => ['sometimes', 'integer', 'between:1,2147483647'],
             'parking_cars' => ['sometimes', 'nullable', 'array', 'max:100'],
@@ -107,6 +111,12 @@ class CampusObjectController extends Controller
 
         if ($kind !== 'tree') {
             $data['form'] = null;
+        }
+
+        if ($kind !== 'pond') {
+            $data['polygon'] = null;
+        } elseif (isset($data['polygon'])) {
+            $data['polygon'] = array_map(fn (array $p): array => ['lat' => (float) $p['lat'], 'lng' => (float) $p['lng']], array_values($data['polygon']));
         }
 
         if ($kind !== 'parking') {

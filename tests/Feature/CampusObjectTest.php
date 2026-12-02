@@ -143,6 +143,25 @@ class CampusObjectTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_a_pond_is_drawn_as_an_outline_and_other_objects_have_none(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $outline = [['lat' => 6.9101, 'lng' => 122.0701], ['lat' => 6.9102, 'lng' => 122.0703], ['lat' => 6.9100, 'lng' => 122.0704]];
+
+        $this->postJson('/api/campus-objects', ['kind' => 'pond', 'latitude' => 6.9101, 'longitude' => 122.0702])
+            ->assertUnprocessable()->assertJsonValidationErrors('polygon');
+        $this->postJson('/api/campus-objects', ['kind' => 'pond', 'latitude' => 6.9101, 'longitude' => 122.0702, 'polygon' => array_slice($outline, 0, 2)])
+            ->assertUnprocessable()->assertJsonValidationErrors('polygon');
+
+        $id = $this->postJson('/api/campus-objects', ['kind' => 'pond', 'latitude' => 6.9101, 'longitude' => 122.0702, 'polygon' => $outline])
+            ->assertCreated()->assertJsonPath('polygon.2.lng', 122.0704)->json('id');
+        $this->putJson("/api/campus-objects/{$id}", ['seed' => 9])->assertOk()->assertJsonCount(3, 'polygon');
+        $this->assertCount(3, collect(MapSnapshot::visitorPayload()['objects'])->firstWhere('id', $id)['polygon']);
+
+        $this->postJson('/api/campus-objects', ['kind' => 'tree', 'latitude' => 6.91, 'longitude' => 122.07, 'polygon' => $outline])
+            ->assertCreated()->assertJsonPath('polygon', null);
+    }
+
     public function test_a_gate_has_a_style_and_an_arch_has_sign_text(): void
     {
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));

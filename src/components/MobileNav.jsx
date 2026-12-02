@@ -26,7 +26,7 @@ import { headingFromOrientationEvent, headingAccuracyFromEvent, createCompassWat
 import { SmoothPoint, SmoothAngle, createPovIcon, paintPovRotation } from '../povMotion';
 import { collectFloors, floorAria, floorOf, floorTag } from '../floors';
 import { drawBuildings, drawBridges, drawPathways, drawShadows, bindLabelZoom, prepareCampusPanes, drawRouteFloors, floorLiftDeg, drawStairs25D, stairRouteLine, drawSkyTint, drawWalls25D, drawCampusObjects, drawRouteDirection, directionArrowIcon, paneLayerGroup } from '../campusLayers';
-import { bordersWithGates, gateBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
+import { bordersWithGates, gateBarriers, pondBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
 import { startBearing } from '../routeArrows';
 import { sunPosition, roofLiftM } from '../sunShadow';
 import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, gateStatus, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
@@ -588,7 +588,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     const routeWalls = useMemo(() => {
         const walkable = walkableGates(objects, (g) => gateStatus(g, closures, new Date()));
         const shut = objects.filter((o) => o.kind === 'gate' && !walkable.includes(o));
-        return [...bordersWithGates(borders, walkable), ...gateBarriers(shut)];
+        return [...bordersWithGates(borders, walkable), ...gateBarriers(shut), ...pondBarriers(objects)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [borders, objects, gateStateKey]);
     // A new object whenever any part of the map a route depends on changes (routeService.shouldReroute).

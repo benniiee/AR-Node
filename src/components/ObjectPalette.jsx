@@ -38,16 +38,26 @@ export default function ObjectPalette({
     count, placeKind, onPlaceKind, selected, onChange, onSave, onDelete, onDeselect, onDone, saving = false, note = null, campus = null,
     // Placed since the tool opened: Undo takes the last one off, Cancel all of them (and closes the tool).
     placedCount = 0, onUndo = null, onCancel = null, parkingCarType = null, onSelectParkingCar = null,
+    // A pond is drawn point by point: how many so far, take the last one back, save it.
+    pondPointCount = 0, onUndoPondPoint = null, onFinishPond = null,
 }) {
     if (!selected) {
         return (
             <ActionBar
                 title={`Place objects (${count} on the map)`}
-                hint={note || `Tap the map to place a ${kindLabel(placeKind).toLowerCase()}${placeKind === 'gate' ? ' on a wall (it snaps onto the nearest one and opens it)' : ''}. Tap a placed one to change it.`}
+                hint={note || (placeKind === 'pond'
+                    ? `Tap round the water's edge, point by point (${pondPointCount} so far, at least 3). Finish pond saves it; routes go round it.`
+                    : `Tap the map to place a ${kindLabel(placeKind).toLowerCase()}${placeKind === 'gate' ? ' on a wall (it snaps onto the nearest one and opens it)' : ''}. Tap a placed one to change it.`)}
             >
                 <style>{BAR_CSS}</style>
                 <div className="obj-bar">
                     <Segmented label="What to place" value={placeKind} onChange={onPlaceKind} options={OBJECT_KINDS.map((k) => ({ value: k.value, label: k.label }))} />
+                    {placeKind === 'pond' && (
+                        <div className="obj-bar-actions">
+                            <button className="ui-btn ui-btn-secondary" onClick={onUndoPondPoint} disabled={!pondPointCount}>Undo point</button>
+                            <button className="ui-btn ui-btn-primary" onClick={onFinishPond} disabled={pondPointCount < 3}>Finish pond</button>
+                        </div>
+                    )}
                     <div className="obj-bar-actions">
                         <button className="ui-btn ui-btn-secondary" onClick={onUndo} disabled={!placedCount} title="Take the last one you placed off the map">Undo</button>
                         <button className="ui-btn ui-btn-secondary" onClick={onCancel} title="Take everything you placed off the map and close">
@@ -72,6 +82,8 @@ export default function ObjectPalette({
                     ? 'On the map: drag the middle to move it, a corner or edge to widen the crown, the round arrow to turn it, the up-down handle for its height. Save keeps it.'
                 : kind === 'parking'
                     ? 'Choose a car model, then tap an empty marked stall on the map. Save keeps it.'
+                : kind === 'pond'
+                    ? 'On the map: drag a corner to reshape the water, the round handle to move the whole pond. Routes go round it. Save keeps it.'
                     : 'On the map: drag the middle to move it, a corner or edge to resize, the round arrow to rotate. Save keeps it.')}
             onClose={onDeselect}
             footer={(

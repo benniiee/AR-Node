@@ -26,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, gateStyle, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
+    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, gateStyle, pondRing, pondFish, fishAt, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -2190,6 +2190,110 @@ export function drawPathways(layer, pathways, { popup = null, skipId = null, the
 
 // ── Campus objects: trees, benches, sheds and gates ─────────────────
 const TREE_GREENS = ['#3f7d3a', '#467f36', '#3b7442', '#4d8a3c', '#38703a'];
+const POND_TONES = { water: '#2f7fa3', deep: '#215f80', rim: '#9c9488', rimEdge: '#6f685d', shine: '#a9d8ea', pad: '#4d8a3c', padEdge: '#2f5d24' };
+
+/**
+ * Ponds: water inside a stone rim, a few lily pads, and fish swimming loops (campusObjects.pondFish), drawn
+ * flat on the ground into `layer`. The fish move on the map's paced animation (one loop per layer, held still
+ * under reduced motion) and keep their size in metres as the map zooms. The selected pond (editor) gets a
+ * handle on every corner to reshape it and a move handle in its middle.
+ */
+function drawPonds(layer, frontLayer, ponds, { onSelect, selectedId, onMove, onTransform }) {
+    layer._stopFish?.();
+    layer._stopFish = null;
+    const fishes = [];
+    for (const o of ponds) {
+        const ring = pondRing(o);
+        if (!ring.length) continue;
+        const latlngs = ring.map((q) => [q.lat, q.lng]);
+        const selected = selectedId !== null && String(o.id) === String(selectedId);
+        const water = L.polygon(latlngs, {
+            color: selected ? '#22c55e' : POND_TONES.rim, weight: selected ? 4 : 5, opacity: 1, lineJoin: 'round',
+            fillColor: POND_TONES.water, fillOpacity: 0.95, interactive: Boolean(onSelect),
+        }).addTo(layer);
+        L.polygon(latlngs, { color: POND_TONES.rimEdge, weight: 1, opacity: 0.8, fill: false, interactive: false }).addTo(layer);
+        if (onSelect) water.on('click', (e) => { L.DomEvent.stopPropagation(e); onSelect(o); });
+        const fish = pondFish(o);
+        // Lily pads where the first fish's loop is not (L.circle sizes are metres).
+        const rand = seededRandom((Number(o.seed) || 1) * 7 + 1);
+        fish.slice(0, 3).forEach((f) => {
+            if (rand() < 0.4) return;
+            L.circle([f.centre.lat, f.centre.lng], { radius: 0.35 + rand() * 0.3, color: POND_TONES.padEdge, weight: 1, fillColor: POND_TONES.pad, fillOpacity: 0.9, interactive: false }).addTo(layer);
+        });
+        for (const f of fish) {
+            fishes.push({
+                f,
+                body: L.polyline([[0, 0], [0, 0]], { color: f.color, weight: 3, opacity: 0.92, lineCap: 'round', interactive: false }).addTo(layer),
+                tail: L.polygon([[0, 0]], { stroke: false, fillColor: f.color, fillOpacity: 0.9, interactive: false }).addTo(layer),
+            });
+        }
+        if (selected && onTransform) {
+            ring.forEach((q, k) => {
+                const m = L.marker([q.lat, q.lng], { icon: PILLAR_HANDLE_ICON, draggable: true, zIndexOffset: 2100, keyboard: false, title: 'Drag this corner' });
+                m.on('dragend', () => {
+                    const at = m.getLatLng();
+                    const next = ring.map((r, i) => (i === k ? { lat: at.lat, lng: at.lng } : r));
+                    onTransform({
+                        polygon: next,
+                        latitude: next.reduce((sum, r) => sum + r.lat, 0) / next.length,
+                        longitude: next.reduce((sum, r) => sum + r.lng, 0) / next.length,
+                    });
+                });
+                m.on('click', (e) => L.DomEvent.stopPropagation(e));
+                m.addTo(frontLayer || layer);
+            });
+        }
+        if (selected && onMove) {
+            const handle = L.marker([+o.latitude, +o.longitude], { icon: MOVE_HANDLE_ICON, draggable: true, zIndexOffset: 2000, keyboard: false, title: 'Drag to move the pond' });
+            handle.on('dragend', () => { const q = handle.getLatLng(); onMove(q.lat, q.lng); });
+            handle.on('click', (e) => L.DomEvent.stopPropagation(e));
+            handle.addTo(frontLayer || layer);
+        }
+    }
+    if (!fishes.length || typeof window === 'undefined') return;
+    const M = 1 / 111320;
+    const update = (timeSec) => {
+        const map = layer._map;
+        if (!map) return;
+        for (const x of fishes) {
+            const at = fishAt(x.f, timeSec);
+            const rad = (at.bearingDeg * Math.PI) / 180;
+            const k = 1 / Math.cos((at.lat * Math.PI) / 180);
+            const pt = (m, side = 0) => [at.lat + (Math.cos(rad) * m - Math.sin(rad) * side) * M, at.lng + (Math.sin(rad) * m + Math.cos(rad) * side) * M * k];
+            const len = x.f.size;
+            x.body.setLatLngs([pt(-len * 0.3), pt(len * 0.4)]);
+            x.tail.setLatLngs([pt(-len * 0.3), pt(-len * 0.6, len * 0.22 * (1 + 0.3 * Math.sin(timeSec * 9))), pt(-len * 0.6, -len * 0.22)]);
+            // The body's width in pixels for a third of its length in metres, at this zoom.
+            const px = map.latLngToLayerPoint([at.lat, at.lng]).distanceTo(map.latLngToLayerPoint([at.lat + len * 0.32 * M, at.lng]));
+            x.body.setStyle({ weight: Math.max(1.5, px) });
+        }
+    };
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let raf = 0;
+    let lastTick = -Infinity;
+    let map = null;
+    const still = () => update(0);
+    const step = (now) => {
+        raf = window.requestAnimationFrame(step);
+        if (!layer._map || document.hidden || !isDue(now, lastTick)) return;
+        lastTick = now;
+        update(now / 1000);
+    };
+    const start = () => {
+        map = layer._map;
+        if (reduce) { map?.on('zoomend', still); still(); } else raf = window.requestAnimationFrame(step);
+    };
+    if (layer._map) start(); else layer.once('add', start);
+    const stop = () => {
+        window.cancelAnimationFrame(raf);
+        map?.off('zoomend', still);
+        layer.off('add', start);
+        layer.off('remove', stop);
+    };
+    layer.on('remove', stop);
+    layer._stopFish = stop;
+}
+
 const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d', shedRoof: '#8d9f96', shedEdge: '#5e6e66', post: '#5b5f63', gate: '#e6dabd', gateEdge: '#8a8170' };
 
 // A gate, as a campus entrance, in one of four styles (campusObjects.GATE_STYLES):
@@ -2530,7 +2634,9 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
             handle.addTo(frontLayer || layer);
         }
     }
-    const list = placed.filter((o) => o.kind !== 'parking');
+    // Ponds: water on the ground (under the buildings, like the lots), with fish swimming in it.
+    drawPonds(layer, frontLayer, placed.filter((p) => p.kind === 'pond'), { onSelect, selectedId, onMove, onTransform });
+    const list = placed.filter((o) => o.kind !== 'parking' && o.kind !== 'pond');
     // Shadows first, all on the ground layer.
     if (extrude && sun) {
         const fill = shadowColor(sun);
@@ -2626,7 +2732,7 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
             handle.addTo(frontLayer || layer);
         }
     }
-    if (framed && framed.kind !== 'gate') drawTransformFrame(frontLayer || layer, framed, onTransform);
+    if (framed && framed.kind !== 'gate' && framed.kind !== 'pond') drawTransformFrame(frontLayer || layer, framed, onTransform);
     if (framed && framed.kind === 'gate' && snapGateEnd) drawGatePillarHandles(frontLayer || layer, framed, onTransform, snapGateEnd);
 }
 

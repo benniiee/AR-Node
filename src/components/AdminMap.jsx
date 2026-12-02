@@ -3499,7 +3499,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                     <div style={{ position: 'fixed', inset: 0, zIndex: 4000, background: C.page }}>
                         <BuildingStudio
                             building={buildings.find((b) => b.id === studioId)}
-                            buildings={buildings} pathways={pathways} bridges={bridges} objects={campusObjects}
+                            buildings={buildings} pathways={pathways} bridges={bridges} objects={campusObjects} borders={walls}
                             nodes={nodes} links={links} canManageDoors={!isAdmin}
                             onClose={() => setStudioId(null)}
                             onSave={async (appearance, nextDoors) => {

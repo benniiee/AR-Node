@@ -12,7 +12,8 @@ import { C, TYPE, FONT_STACK, PILL, TAP } from '../uiTokens';
 const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO_ACCOUNTS === 'true';
 const DEMO_PASSWORD = SHOW_DEMO ? 'password' : '';
 const DEMO_ACCOUNTS = !SHOW_DEMO ? [] : [
-    { email: 'admin@campus.test', tag: 'Admin', name: 'Campus admin' },
+    { email: 'admin@campus.test', tag: 'Admin', name: 'Maria Lourdes Santos' },
+    { email: 'admin2@campus.test', tag: 'Admin', name: 'Jerome Dela Cruz' },
     { email: 'ccs.dean@campus.test', tag: 'CCS', name: 'CCS Dean (building head)' },
     { email: 'ccs.it@campus.test', tag: 'CCS', name: 'CCS IT office staff' },
     { email: 'ccs.cs@campus.test', tag: 'CCS', name: 'CCS CS office staff' },

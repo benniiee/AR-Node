@@ -48,7 +48,7 @@ function facingWords(deg) {
 
 /** The 3D view: the campus as the 3D views draw it, centred on the building being dressed. Drag to turn, wheel or pinch to zoom. */
 function StudioView({
-    building, buildings, pathways, bridges, objects, nodes = [], links = [],
+    building, buildings, pathways, bridges, objects, nodes = [], links = [], borders = [],
     showInterior = false, onToggleInterior,
     selectedItemIndex = null, placingItem = null, movingItemIndex = null,
     onSelectItem, onPlaceAt, onMoveTo,
@@ -65,7 +65,7 @@ function StudioView({
         placingItem, movingItemIndex, onSelectItem, onPlaceAt, onMoveTo,
         placingDoorMode, movingDoorIndex, newDoorWidth, onSelectDoor, onPlaceDoorAt, onMoveDoorTo,
     };
-    const key = JSON.stringify([building.appearance, building.doors, building.id, buildings.length, objects.length, nodes.length, links.length, selectedItemIndex, selectedDoorIndex, showInterior]);
+    const key = JSON.stringify([building.appearance, building.doors, building.id, buildings.length, objects.length, nodes.length, links.length, borders.length, selectedItemIndex, selectedDoorIndex, showInterior]);
 
     useEffect(() => {
         const host = hostRef.current;
@@ -416,6 +416,8 @@ function StudioView({
             pathways,
             bridges,
             objects,
+            // The campus walls around it, as on the map (gate openings cut out).
+            borders,
             follow: true,
             origin: c,
             studio: { buildingId: building.id, selectedItemIndex, selectedDoorIndex, showInterior },
@@ -647,7 +649,7 @@ function SizeStepper({ label, value, min, max, step = 0.2, onChange }) {
 }
 
 export default function BuildingStudio({
-    building, buildings = [], pathways = [], bridges = [], objects = [],
+    building, buildings = [], pathways = [], bridges = [], objects = [], borders = [],
     nodes = [], links = [], canManageDoors = false, onSave, onClose,
 }) {
     const original = appearanceOf(building);
@@ -912,6 +914,7 @@ export default function BuildingStudio({
                 pathways={pathways}
                 bridges={bridges}
                 objects={objects}
+                borders={borders}
                 nodes={nodes}
                 links={links}
                 showInterior={showInterior}

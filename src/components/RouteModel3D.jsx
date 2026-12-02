@@ -9,7 +9,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle, pondRing, pondFish, fishAt } from '../campusObjects';
+import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle, pondRing, pondFish, fishAt, pondSplash } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
@@ -781,6 +781,81 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
  * Gently animates all under-construction tower cranes and construction workers in `root`.
  * Safe to call every frame.
  */
+/** How high a koi swims (m): its back just breaking the water (the pond surface is at 0.06 m). */
+const KOI_Y = 0.02;
+
+/**
+ * A koi of length f.size (campusObjects.pondFish), facing +x: a body turned from the same outline as the
+ * map's (rounded head, widest behind it, a slim tail stalk), in two halves so the back half swings the
+ * tail (`rear`, turned about the middle); a forked upright tail fin, a fin along the back and two side
+ * fins (`finL`, `finR`), all see-through; eyes; and its markings. animateCranes swims it.
+ * @returns {{ mesh: THREE.Group, rear: THREE.Group, finL: THREE.Group, finR: THREE.Group }}
+ */
+function koiMesh(f) {
+    const L = f.size;
+    const W = L * 0.19;
+    const halfW = (u) => (u < 0.28 ? W * Math.sqrt(Math.max(0, 1 - ((0.28 - u) / 0.28) ** 2)) : W * (1 - 0.82 * ((u - 0.28) / 0.72) ** 1.25));
+    // u: 0 nose to 1 tail root; x = L (0.5 - u), so the middle of the fish (u = 0.5) is the swing point.
+    const lathe = (from, to, closeTail) => {
+        const pts = [];
+        if (closeTail) pts.push(new THREE.Vector2(0, L * (0.5 - to)));
+        for (let i = 0; i <= 14; i += 1) {
+            const u = to - ((to - from) * i) / 14;
+            pts.push(new THREE.Vector2(Math.max(0.0005, halfW(u)), L * (0.5 - u)));
+        }
+        if (from === 0) pts.push(new THREE.Vector2(0, L * 0.5));
+        const geo = new THREE.LatheGeometry(pts, 18);
+        geo.rotateZ(-Math.PI / 2);
+        // Koi are broad-backed: a little flatter top to bottom than side to side.
+        geo.scale(1, 0.85, 1);
+        return geo;
+    };
+    const bodyMat = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.32, metalness: 0.12 });
+    const finMat = new THREE.MeshStandardMaterial({ color: f.fin || f.color, roughness: 0.5, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    const shape = (points) => new THREE.ShapeGeometry(new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y))));
+
+    const mesh = new THREE.Group();
+    mesh.add(new THREE.Mesh(lathe(0, 0.58, false), bodyMat));
+    const rear = new THREE.Group();
+    rear.add(new THREE.Mesh(lathe(0.48, 1, true), bodyMat));
+    // The tail fin: upright and forked, at the tail root.
+    const tail = new THREE.Mesh(shape([[0, L * 0.035], [-L * 0.32, L * 0.21], [-L * 0.2, 0], [-L * 0.32, -L * 0.21], [0, -L * 0.035]]), finMat);
+    tail.position.x = -L * 0.49;
+    rear.add(tail);
+    mesh.add(rear);
+    // The fin along the back.
+    const dorsal = new THREE.Mesh(shape([[L * 0.12, 0], [-L * 0.2, 0], [-L * 0.12, L * 0.09], [L * 0.06, L * 0.06]]), finMat);
+    dorsal.position.y = W * 0.8;
+    mesh.add(dorsal);
+    // Side fins behind the head, lying flat and paddling (turned about their front edge).
+    const sideFin = (sign) => {
+        const geo = shape([[0, 0], [-L * 0.16, 0], [-L * 0.11, L * 0.15]]);
+        geo.rotateX(sign * Math.PI / 2);
+        const fin = new THREE.Group();
+        fin.add(new THREE.Mesh(geo, finMat));
+        fin.position.set(L * 0.22, -W * 0.25, -sign * W * 0.85);
+        mesh.add(fin);
+        return fin;
+    };
+    const finL = sideFin(1);
+    const finR = sideFin(-1);
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0f, roughness: 0.2 });
+    for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(L * 0.028, 8, 6), eyeMat);
+        eye.position.set(L * 0.4, W * 0.18, side * halfW(0.1) * 0.82);
+        mesh.add(eye);
+    }
+    // Markings: low patches on the back, on whichever half they sit in.
+    for (const p of f.patches || []) {
+        const patch = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.32 }));
+        const w = halfW(p.u);
+        patch.scale.set(p.r * L * 1.3, w * 0.22, Math.min(p.r * L, w * 0.7));
+        patch.position.set(L * (0.5 - p.u), w * 0.85 * 0.8, p.side * w * 0.55);
+        (p.u > 0.5 ? rear : mesh).add(patch);
+    }
+    return { mesh, rear, finL, finR };
+}
+
 export function animateCranes(root, timeSec) {
     const cranes = root?.userData?.cranes;
     const workers = root?.userData?.workers;
@@ -789,14 +864,39 @@ export function animateCranes(root, timeSec) {
     const hasWorkers = Array.isArray(workers) && workers.length > 0;
     const hasFish = Array.isArray(fish) && fish.length > 0;
     if (!hasCranes && !hasWorkers && !hasFish) return false;
-    // Pond fish: round their loops (campusObjects.fishAt), nose first, tail beating.
+    // Pond fish: round their loops (campusObjects.fishAt), nose first, the back half swinging the tail,
+    // the side fins paddling; now and then a splash (rings and drops) where one broke the surface.
     if (hasFish) {
         for (const x of fish) {
-            const at = fishAt(x.f, timeSec);
+            const f = x.f;
+            const at = fishAt(f, timeSec);
             const q = x.xz(at.lat, at.lng);
-            x.mesh.position.set(q.x, 0.14, q.z);
-            x.mesh.rotation.y = Math.PI / 2 - (at.bearingDeg * Math.PI) / 180;
-            x.tail.rotation.y = Math.sin(timeSec * 9 + x.f.phase) * 0.45;
+            x.mesh.position.set(q.x, KOI_Y, q.z);
+            const beat = timeSec * (6 + Math.abs(f.speed) * 4) + f.phase;
+            x.mesh.rotation.y = Math.PI / 2 - (at.bearingDeg * Math.PI) / 180 + Math.sin(beat) * 0.07;
+            x.rear.rotation.y = Math.sin(beat - 0.9) * 0.42;
+            x.finL.rotation.y = 0.5 + Math.sin(beat * 1.5) * 0.35;
+            x.finR.rotation.y = -0.5 - Math.sin(beat * 1.5) * 0.35;
+            const splash = pondSplash(f, timeSec);
+            const at0 = splash ? x.xz(splash.lat, splash.lng) : null;
+            x.rings.forEach((ring, i) => {
+                const p = splash ? splash.progress - i * 0.22 : -1;
+                ring.visible = p > 0;
+                if (!ring.visible) return;
+                const r = 0.1 + p * (0.9 + f.size);
+                ring.position.set(at0.x, 0.075, at0.z);
+                ring.scale.set(r, r, 1);
+                ring.material.opacity = 0.7 * (1 - p);
+            });
+            x.drops.forEach((drop, i) => {
+                const p = splash ? splash.progress / 0.35 : 2;
+                drop.visible = p < 1;
+                if (!drop.visible) return;
+                const a = (i / x.drops.length) * Math.PI * 2 + f.phase;
+                const reach = 0.12 + p * 0.45;
+                drop.position.set(at0.x + Math.cos(a) * reach, 0.08 + Math.sin(p * Math.PI) * 0.35, at0.z + Math.sin(a) * reach);
+                drop.material.opacity = 0.9 * (1 - p);
+            });
         }
     }
     if (hasCranes) {
@@ -2143,7 +2243,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f5, roughness: 0.9 });
         const boardMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 });
         const rustRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2 });
-        const pondWaterMat = new THREE.MeshStandardMaterial({ color: 0x2f7fa3, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 });
+        const pondWaterMat = new THREE.MeshStandardMaterial({ color: 0x2f7fa3, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.72, depthWrite: false });
         const pondRimMat = new THREE.MeshStandardMaterial({ color: 0x9c9488, roughness: 0.95 });
         const twinRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide, flatShading: true });
         const gateRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
@@ -2312,22 +2412,26 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 }
                 if (!group.userData.fish) group.userData.fish = [];
                 for (const f of pondFish(o)) {
-                    const fishMat = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.5 });
-                    const mesh = new THREE.Group();
-                    const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), fishMat);
-                    body.scale.set(f.size, f.size * 0.32, f.size * 0.42);
-                    const tail = new THREE.Group();
-                    const fin = new THREE.Mesh(new THREE.ConeGeometry(f.size * 0.2, f.size * 0.32, 4), fishMat);
-                    fin.rotation.z = Math.PI / 2;
-                    fin.position.x = -f.size * 0.16;
-                    tail.add(fin);
-                    tail.position.x = -f.size * 0.42;
-                    mesh.add(body, tail);
-                    group.add(mesh);
+                    const koi = koiMesh(f);
+                    group.add(koi.mesh);
+                    // Splash: two rings spreading on the water and a few drops (pondSplash), hidden between splashes.
+                    const rings = [0, 1].map(() => {
+                        const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 40), new THREE.MeshBasicMaterial({ color: 0xd6f1fb, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+                        ring.rotation.x = -Math.PI / 2;
+                        ring.visible = false;
+                        group.add(ring);
+                        return ring;
+                    });
+                    const drops = [0, 1, 2, 3].map(() => {
+                        const drop = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 5), new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.9 }));
+                        drop.visible = false;
+                        group.add(drop);
+                        return drop;
+                    });
                     // Placed once now, so a still scene (reduced motion) shows them in the water, not at its origin.
                     const start = xz(fishAt(f, 0).lat, fishAt(f, 0).lng);
-                    mesh.position.set(start.x, 0.14, start.z);
-                    group.userData.fish.push({ f, mesh, tail, xz });
+                    koi.mesh.position.set(start.x, KOI_Y, start.z);
+                    group.userData.fish.push({ f, ...koi, rings, drops, xz });
                 }
             } else if (o.kind === 'gate') {
                 // u: metres along the wall; v: across it (the same frame and styles as the 2.5D gate).

@@ -2,8 +2,9 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { C, RADIUS } from '../uiTokens';
 import { disposeTree } from './StairPreview3D';
-import { buildScene, person } from './RouteModel3D';
-import { treeModel, kindLabel, parkingLayout } from '../campusObjects';
+import { buildScene, person, animateCranes } from './RouteModel3D';
+import { treeModel, kindLabel, parkingLayout, pondRing, pondFish } from '../campusObjects';
+import { toLocalMeters } from '../geo';
 
 // ── 3D preview of one campus object (admin: trees, benches, sheds, gates and parking lots) ──
 // The object where it stands, among the campus as the 3D views draw it (buildings at their real
@@ -20,6 +21,13 @@ function sizeOf(o) {
         const m = treeModel(o);
         const reach = Math.max(m.crownR, ...m.puffs.map((p) => Math.hypot(m.lean.e + p.e, m.lean.n + p.n) + p.r));
         return { h: m.crownTop, w: reach * 2 };
+    }
+    if (o.kind === 'pond') {
+        // Flat water: as wide as its outline's widest point-to-point stretch.
+        const ring = pondRing(o).map((q) => toLocalMeters(q.lat, q.lng, +o.latitude, +o.longitude));
+        let w = 1;
+        ring.forEach((a) => ring.forEach((b) => { w = Math.max(w, Math.hypot(a[0] - b[0], a[1] - b[1])); }));
+        return { h: 0.3, w };
     }
     return { h: Number(o.height_m) || 2.5, w: Math.max(Number(o.width_m) || 1, Number(o.length_m) || 1) };
 }
@@ -75,8 +83,10 @@ export default function ObjectPreview3D({ object, objects = [], buildings = [], 
         const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
         ro?.observe(host);
         resize();
-        const loop = () => {
+        const loop = (now = 0) => {
             s.raf = requestAnimationFrame(loop);
+            // Fish swim, cranes slew and workers work here too (still under reduced motion).
+            if (!reduceMotion() && animateCranes(s.group, now / 1000)) s.dirty = true;
             if (!s.dirty) return;
             s.dirty = false;
             place();
@@ -167,6 +177,11 @@ export default function ObjectPreview3D({ object, objects = [], buildings = [], 
         s.group.add(person(new THREE.Vector3(r + 1.2, 0, 0), new THREE.Vector3(0, 0, 1)));
         s.target.set(0, Math.min(size.h * 0.45, 12), 0);
         if (!s.userZoomed) s.dist = Math.max(size.h, size.w) * 1.25 + 7;
+        // Flat water is seen from above, not edge-on.
+        if (!s.userZoomed && object.kind === 'pond') {
+            s.el = 0.8;
+            s.dist = size.w * 1.1 + 3;
+        }
         s.dirty = true;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key]);
@@ -204,6 +219,8 @@ export default function ObjectPreview3D({ object, objects = [], buildings = [], 
                     ? `Tree: ${Number(object.height_m) || '?'} m tall, ${Number(object.width_m) || '?'} m crown`
                     : object.kind === 'parking'
                         ? `Parking: ${Number(object.width_m) || '?'} × ${Number(object.length_m) || '?'} m, ${parkingLayout(object).stalls} stalls`
+                    : object.kind === 'pond'
+                        ? `Pond: ${size.w.toFixed(1)} m across, ${pondFish(object).length} fish`
                         : `${label}: ${size.h.toFixed(1)} m tall`} · person 1.7 m
             </span>
         </div>

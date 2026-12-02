@@ -74,6 +74,8 @@ class Building extends Model
         'height_m',
         'status',
         'construction_style',
+        // A site's pallets of blocks ({lat, lng}), placed by an admin; null = beside the crane.
+        'site_yard',
         // 'school' or 'office': follows the owning department's kind; an admin labels unowned ones.
         'category',
         'campus',
@@ -116,6 +118,7 @@ class Building extends Model
             'doors' => 'array',
             'opening_hours' => 'array',
             'appearance' => 'array',
+            'site_yard' => 'array',
         ];
     }
 

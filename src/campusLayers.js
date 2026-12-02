@@ -26,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
+    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -95,6 +95,18 @@ function ensureStyles() {
         /* Bridge chips: teal accent (the chips are dark glass on both base maps). */
         .bldg-label.is-bridge { border-color: ${CAMPUS_COLORS.bridge.dark}; }
         .bldg-label.is-bridge .bl-meta { color: ${CAMPUS_COLORS.bridge.dark}; }
+        /* Gate chips: a stone-coloured edge; a closed gate says so in red. */
+        .bldg-label.is-gate { border-color: rgba(236, 230, 216, 0.55); }
+        .bldg-label.is-gate.is-closed { border-color: rgba(255, 85, 102, 0.6); }
+        .bldg-label.is-gate.is-closed .bl-meta { color: #ff8a96; }
+        /* An arch gate's signboard words, painted on the board. */
+        .gate-sign {
+            position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) rotate(var(--sign-angle, 0deg)); width: max-content; max-width: 260px;
+            color: #fde68a; font-family: ${FONT_STACK}; font-size: 9px; font-weight: 800; letter-spacing: 0.04em;
+            text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6); pointer-events: none;
+        }
+        .campus-labels-off .gate-sign { display: none; }
         @keyframes bldgIn { from { opacity: 0; transform: translate(-50%, -40%); } }
         @media (prefers-reduced-motion: reduce) { .bldg-label { animation: none; } }
 
@@ -961,7 +973,26 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
     const mastH = H + 9;
     const across = (front.normalDeg + 90) % 360;
     const yellow = (pts, weight = 1.6) => { line(pts, SITE.craneEdge, weight + 1.2, 0.8); line(pts, SITE.crane, weight); };
-    for (let i = 0; i < 3; i += 1) box(move(move(base, front.normalDeg, 2.4), across, -3 - i * 1.5), 0.8);
+    // The materials yard: where the admin put it (site_yard), else beside the crane.
+    const yard = b.site_yard ? { lat: +b.site_yard.lat, lng: +b.site_yard.lng } : move(move(base, front.normalDeg, 2.4), across, -4.5);
+    for (let i = 0; i < 3; i += 1) box(move(yard, across, 1.5 - i * 1.5), 0.8);
+    // Where the carriers set the blocks down: by the front wall, or, for a yard placed by hand, the
+    // nearest side of the building, so nobody walks through it.
+    const dropAt = (t) => {
+        if (!b.site_yard) return move(along(front, t), front.normalDeg, 1.7);
+        let best = null;
+        for (let i = 0; i < b.polygon.length; i += 1) {
+            const w = { a: b.polygon[i], b: b.polygon[(i + 1) % b.polygon.length] };
+            const dx = (w.b.lng - w.a.lng) * (kLng || 1);
+            const dy = w.b.lat - w.a.lat;
+            const k = Math.max(0, Math.min(1, ((yard.lng - w.a.lng) * (kLng || 1) * dx + (yard.lat - w.a.lat) * dy) / (dx * dx + dy * dy || 1)));
+            const q = along(w, k);
+            const d = Math.hypot((yard.lat - q.lat) * 111320, (yard.lng - q.lng) * 111320 * (kLng || 1));
+            if (!best || d < best.d) best = { q, d };
+        }
+        const toward = (Math.atan2((yard.lng - best.q.lng) * (kLng || 1), yard.lat - best.q.lat) / RAD + 360) % 360;
+        return move(move(best.q, toward, Math.min(1.7, best.d)), toward + 90, (t - 0.38) * 6);
+    };
 
     if (withWorkers) {
         // Each worker is a small person, not a stick figure: limbs and torso are strokes whose width
@@ -1025,14 +1056,14 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
         addWorker25D({ action: 'walk', a: move(along(front, 0.12), front.normalDeg, 2.1), b: move(along(front, 0.52), front.normalDeg, 2.1), hBase: 0, speed: 1.1 });
         addWorker25D({ action: 'walk', vest: '#eab308', a: move(along(w1, 0.18), w1.normalDeg, 2.2), b: move(along(w1, 0.82), w1.normalDeg, 2.2), hBase: 0, speed: 1.0 });
         // 5 & 6. Carrying hollow blocks from the pallets (end a) to the wall (end b).
-        addWorker25D({ action: 'carry', helmet: '#f97316', a: move(move(base, front.normalDeg, 1.5), across, -2.5), b: move(along(front, 0.48), front.normalDeg, 1.7), hBase: 0, speed: 0.72 });
-        addWorker25D({ action: 'carry', vest: '#eab308', a: move(move(base, front.normalDeg, 2.6), across, -4.0), b: move(along(front, 0.28), front.normalDeg, 1.7), hBase: 0, speed: 0.64 });
+        addWorker25D({ action: 'carry', helmet: '#f97316', a: move(move(yard, front.normalDeg, -0.9), across, 2), b: dropAt(0.48), hBase: 0, speed: 0.72 });
+        addWorker25D({ action: 'carry', vest: '#eab308', a: move(move(yard, front.normalDeg, 0.2), across, 0.5), b: dropAt(0.28), hBase: 0, speed: 0.64 });
         // 7. Thinking (white-helmet foreman).
         addWorker25D({ action: 'think', vest: '#eab308', helmet: '#f8fafc', shirt: '#1e3a8a', pos: move(move(base, front.normalDeg, 0.8), across, -1.2), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
         // 8. Looking up at the building.
         addWorker25D({ action: 'inspect', pos: move(along(front, 0.72), front.normalDeg, 3.6), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
         // 9. Drinking coffee & eating bread/lunch beside the pallets.
-        addWorker25D({ action: 'lunch', shirt: '#475569', pos: move(move(base, front.normalDeg, 1.8), across, -4.6), bearing: (front.normalDeg + 210) % 360, hBase: 0 });
+        addWorker25D({ action: 'lunch', shirt: '#475569', pos: move(move(yard, front.normalDeg, -0.6), across, -0.1), bearing: (front.normalDeg + 210) % 360, hBase: 0 });
         // 10. One trade that changes from site to site, so no two sites move alike.
         const crew = Number(b.id) || 1;
         if (crew % 3 === 0) {
@@ -2150,6 +2181,197 @@ export function drawPathways(layer, pathways, { popup = null, skipId = null, the
 const TREE_GREENS = ['#3f7d3a', '#467f36', '#3b7442', '#4d8a3c', '#38703a'];
 const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d', shedRoof: '#8d9f96', shedEdge: '#5e6e66', post: '#5b5f63', gate: '#e6dabd', gateEdge: '#8a8170' };
 
+// A gate, as a campus entrance, in one of three styles (campusObjects.GATE_STYLES):
+//   plain   two capped stone pillars and a dark steel sliding gate;
+//   framed  white square pillars joined by a beam across the top, a red steel gate with diagonal bars,
+//           and a post splitting off a pedestrian side gate (when the opening is wide enough);
+//   arch    tall posts holding a signboard over the opening (its own text), a red tube-steel gate.
+// Every style: a light threshold on the ground, the gate across the opening when closed and slid back
+// along the wall when open, and an optional guard house beside it.
+const GATE_TONES = {
+    pillarLit: '#ece6d8', pillarShade: '#9b9485', cap: '#f6f1e6', edge: '#6f6a5f',
+    whiteLit: '#f8f8f5', whiteShade: '#b9b9b2',
+    leaf: '#2f3136', leafFill: '#1f2024', red: '#b91c1c', redFill: '#7f1d1d', threshold: '#b8b2a7',
+    board: '#7c2d12', boardShade: '#4a1b0b',
+    boothLit: '#e8ebef', boothShade: '#98a1ad', boothRoof: '#4b5563', boothEdge: '#334155', window: '#8fb4d8',
+    rustRoof: '#9a4a2f', rustEdge: '#5e2a17',
+};
+
+function drawGate25D(into, o, liftM, hit, outline, { sun = null, closed = false, selectable = false } = {}) {
+    const style = o.style === 'framed' || o.style === 'arch' ? o.style : 'plain';
+    const lat0 = +o.latitude;
+    const lng0 = +o.longitude;
+    const rot = ((Number(o.rotation_deg) || 0) * Math.PI) / 180;
+    // u: metres along the wall (the gate's facing); v: metres across it.
+    const P = (u, v) => {
+        const q = fromLocalMeters(lat0, lng0, Math.sin(rot) * u + Math.cos(rot) * v, Math.cos(rot) * u - Math.sin(rot) * v);
+        return { lat: q.latitude, lng: q.longitude };
+    };
+    const up = (p, h) => [p.lat + liftM(h), p.lng];
+    const W = Math.max(1, Number(o.width_m) || 4);
+    const H = Math.max(1.2, Number(o.height_m) || 2.6);
+    const half = W / 2;
+    const box = (u, v, du, dv) => [P(u - du, v - dv), P(u + du, v - dv), P(u + du, v + dv), P(u - du, v + dv)];
+    // A block: its sunlit and shaded sides as seen, then its top. `tappable` tops are created clickable:
+    // Leaflet fixes a shape's clickability when it is added, so it cannot be switched on afterwards.
+    const block = (ring, h0, h1, lit, shade, top, edge, windows = false, tappable = false) => {
+        for (const f of visibleWalls(ring, 0)) {
+            L.polygon([up(f.a, h0), up(f.b, h0), up(f.b, h1), up(f.a, h1)], {
+                color: edge, weight: 0.6, fillColor: mixHex(shade, lit, wallLight(f.normalDeg, sun)), fillOpacity: 1, interactive: false,
+            }).addTo(into);
+            if (windows) {
+                const at = (k) => ({ lat: f.a.lat + (f.b.lat - f.a.lat) * k, lng: f.a.lng + (f.b.lng - f.a.lng) * k });
+                L.polygon([up(at(0.28), 1.1), up(at(0.72), 1.1), up(at(0.72), 1.85), up(at(0.28), 1.85)], {
+                    color: edge, weight: 0.6, fillColor: GATE_TONES.window, fillOpacity: 0.9, interactive: false,
+                }).addTo(into);
+            }
+        }
+        return L.polygon(ring.map((q) => up(q, h1)), {
+            color: outline?.color || edge, weight: outline?.weight || 0.8, fillColor: top, fillOpacity: 1, interactive: tappable && selectable,
+        }).addTo(into);
+    };
+
+    // The guard house sits inside the line of the wall, past one pillar; behind the gate (north, as the
+    // map is seen) it is drawn first, in front of it last. An arch gate's has the rusty corrugated roof
+    // of a covered pedestrian entrance.
+    const booth = () => {
+        const rust = style === 'arch';
+        block(box(half + 1.6, 2.1, 1.2, 1.1), 0, 2.6, GATE_TONES.boothLit, GATE_TONES.boothShade, GATE_TONES.boothRoof, GATE_TONES.boothEdge, true);
+        const roof = block(box(half + 1.6, 2.1, 1.45, 1.35), 2.6, 2.8,
+            rust ? GATE_TONES.rustRoof : GATE_TONES.boothRoof, rust ? GATE_TONES.rustEdge : GATE_TONES.boothEdge,
+            rust ? GATE_TONES.rustRoof : GATE_TONES.boothRoof, rust ? GATE_TONES.rustEdge : GATE_TONES.boothEdge, false, true);
+        hit(roof);
+        if (rust) {
+            // Corrugations across the roof.
+            for (let k = -3; k <= 3; k += 1) {
+                L.polyline([up(P(half + 1.6 + k * 0.4, 0.75), 2.8), up(P(half + 1.6 + k * 0.4, 3.45), 2.8)], {
+                    color: GATE_TONES.rustEdge, weight: 0.8, opacity: 0.7, interactive: false,
+                }).addTo(into);
+            }
+        }
+    };
+    const boothBehind = o.guardhouse && P(half + 1.6, 2.1).lat > lat0;
+    if (boothBehind) booth();
+
+    // The threshold is the gate's big tap target in the editor: the whole opening, not just the pillars.
+    hit(L.polygon(box(0, 0, half, 0.9).map((q) => [q.lat, q.lng]), {
+        stroke: false, fillColor: GATE_TONES.threshold, fillOpacity: 0.35, interactive: selectable,
+    }).addTo(into));
+
+    // A gate panel between u0 and u1: a frame, then its pattern (upright bars, or diagonal ones).
+    const red = style !== 'plain';
+    const leafH = Math.min(H - 0.3, style === 'framed' ? 2.2 : 2);
+    const panel = (u0, u1, diagonal) => {
+        const a = P(u0, 0);
+        const b = P(u1, 0);
+        L.polygon([up(a, 0.08), up(b, 0.08), up(b, leafH), up(a, leafH)], {
+            color: red ? GATE_TONES.red : GATE_TONES.leaf, weight: 1.6,
+            fillColor: red ? GATE_TONES.redFill : GATE_TONES.leafFill, fillOpacity: 0.22, interactive: false,
+        }).addTo(into);
+        const line = (u, h, u2, h2) => L.polyline([up(P(u, 0), h), up(P(u2, 0), h2)], {
+            color: red ? GATE_TONES.red : GATE_TONES.leaf, weight: 1, opacity: 0.9, interactive: false,
+        }).addTo(into);
+        if (diagonal) {
+            // Diagonal bars at 45 degrees (rise = run), clipped to the panel, plus a solid kick band.
+            const len = u1 - u0;
+            const span = leafH - 0.5;
+            for (let s = -span; s < len; s += 0.32) {
+                const ua = Math.max(0, s);
+                const ub = Math.min(len, s + span);
+                if (ub - ua < 0.05) continue;
+                line(u0 + ua, 0.5 + (ua - s), u0 + ub, 0.5 + (ub - s));
+            }
+            L.polygon([up(a, 0.08), up(b, 0.08), up(b, 0.45), up(a, 0.45)], {
+                stroke: false, fillColor: GATE_TONES.red, fillOpacity: 0.85, interactive: false,
+            }).addTo(into);
+        } else {
+            const bars = Math.max(3, Math.round((u1 - u0) / 0.28));
+            for (let i = 1; i < bars; i += 1) {
+                const u = u0 + ((u1 - u0) * i) / bars;
+                line(u, 0.08, u, leafH);
+            }
+            if (style === 'arch') line(u0, leafH * 0.55, u1, leafH * 0.55); // a mid rail of tube steel
+        }
+    };
+
+    // Framed: a post splits off a pedestrian gate at one end of a wide opening.
+    const postU = style === 'framed' && W >= 3.6 ? half - 1.3 : null;
+    const mainTo = postU !== null ? postU - 0.2 : half - 0.35;
+    const mainLen = mainTo - (-half + 0.35);
+    if (closed) {
+        panel(-half + 0.35, mainTo, style === 'framed');
+    } else {
+        // Slid back along the wall, past the far pillar from the pedestrian gate.
+        panel(-half - 0.35 - mainLen, -half - 0.35, style === 'framed');
+    }
+    if (postU !== null) {
+        if (closed) panel(postU + 0.2, half - 0.35, true);
+        else {
+            // The pedestrian gate swung open, standing across the line of the wall.
+            const hinge = P(half - 0.35, 0);
+            const tip = P(half - 0.35, 1.05);
+            L.polygon([up(hinge, 0.08), up(tip, 0.08), up(tip, leafH), up(hinge, leafH)], {
+                color: GATE_TONES.red, weight: 1.4, fillColor: GATE_TONES.redFill, fillOpacity: 0.22, interactive: false,
+            }).addTo(into);
+        }
+    }
+
+    let top = H + 1;
+    if (style === 'plain') {
+        for (const u of [-half, half]) {
+            block(box(u, 0, 0.35, 0.35), 0, H, GATE_TONES.pillarLit, GATE_TONES.pillarShade, GATE_TONES.pillarLit, GATE_TONES.edge);
+            hit(block(box(u, 0, 0.45, 0.45), H, H + 0.18, GATE_TONES.cap, GATE_TONES.pillarShade, GATE_TONES.cap, GATE_TONES.edge, false, true));
+        }
+    } else if (style === 'framed') {
+        const PH = H + 0.4;
+        const posts = postU !== null ? [-half, postU, half] : [-half, half];
+        for (const u of posts) {
+            hit(block(box(u, 0, 0.3, 0.3), 0, PH, GATE_TONES.whiteLit, GATE_TONES.whiteShade, GATE_TONES.whiteLit, GATE_TONES.edge, false, true));
+        }
+        // The beam across the top, pillar to pillar.
+        hit(block(box(0, 0, half + 0.3, 0.2), PH, PH + 0.35, GATE_TONES.whiteLit, GATE_TONES.whiteShade, GATE_TONES.whiteLit, GATE_TONES.edge, false, true));
+        top = PH + 1.2;
+    } else {
+        // Arch: tall posts, and the signboard spanning the opening.
+        const AH = Math.max(H + 2.2, 4.8);
+        for (const u of [-half, half]) {
+            hit(block(box(u, 0, 0.22, 0.22), 0, AH, GATE_TONES.pillarLit, GATE_TONES.pillarShade, GATE_TONES.pillarLit, GATE_TONES.edge, false, true));
+        }
+        hit(block(box(0, 0, half + 0.4, 0.12), AH - 1.1, AH, GATE_TONES.board, GATE_TONES.boardShade, GATE_TONES.board, GATE_TONES.boardShade, false, true));
+        const text = String(o.sign_text || o.name || '').trim();
+        if (text) {
+            // The words on the board, turned to run along it as the map shows it (north up: the board
+            // runs along the wall's bearing), never upside down. A marker keeps its pixel size, so it
+            // hides with the other labels when zoomed out.
+            let angle = (Math.atan2(-Math.cos(rot), Math.sin(rot)) * 180) / Math.PI;
+            if (angle > 90) angle -= 180;
+            if (angle <= -90) angle += 180;
+            L.marker(up(P(0, 0), AH - 0.55), {
+                icon: L.divIcon({ className: '', html: `<div class="gate-sign" style="--sign-angle:${angle.toFixed(1)}deg">${esc(text)}</div>`, iconSize: [0, 0] }),
+                interactive: false, keyboard: false,
+            }).addTo(into);
+        }
+        // The name chip well above the board, so it never covers the sign.
+        top = AH + 3;
+    }
+    if (o.guardhouse && !boothBehind) booth();
+    return up(P(0, 0), top);
+}
+
+/**
+ * A gate's map chip: its name, then one word: Open or Closed (the reason and reopening time are in its
+ * tooltip, the search list and the footer, so a long status never squeezes the name). Vehicle and staff
+ * gates say who they are for; the editor's flat view, without a status, says the same or "Open".
+ */
+function gateLabelHtml(o, status) {
+    const name = String(o.name || '').trim();
+    const meta = o.access === 'vehicles' ? 'Vehicles only' : o.access === 'staff' ? 'Staff only'
+        : status?.open === false ? 'Closed' : 'Open';
+    const cls = status && !status.open ? ' is-closed' : '';
+    return `<div class="bldg-label is-gate${cls}" data-rank="0" title="${esc(name)}${status ? ` · ${esc(status.label)}` : ''}">`
+        + `<span class="bl-name">${esc(name)}</span><span class="bl-meta">${esc(meta)}</span></div>`;
+}
+
 /**
  * Trees, benches, sheds and gates on the map. `extrude` (the student map, like the 2.5D buildings): each
  * stands up north-up by its real height, with the trees' and sheds' shadows on the ground for `sun`.
@@ -2157,7 +2379,7 @@ const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d',
  * are drawn into `layer` under the buildings, the rest into `frontLayer` over them. `onSelect(obj)` makes
  * them clickable (the editor); `selectedId` is outlined.
  */
-export function drawCampusObjects(layer, objects, { extrude = false, sun = null, buildings = [], frontLayer = null, onSelect = null, onParkingStall = null, selectedId = null, onMove = null, onTransform = null } = {}) {
+export function drawCampusObjects(layer, objects, { extrude = false, sun = null, buildings = [], frontLayer = null, onSelect = null, onParkingStall = null, selectedId = null, onMove = null, onTransform = null, gateStatusOf = null, labels = false, snapGateEnd = null } = {}) {
     // The selected one's frame: resize and rotate handles (or a tree's crown handle), drawn last, on top.
     const framed = onTransform && selectedId !== null ? (objects || []).find((o) => String(o.id) === String(selectedId)) : null;
     layer.clearLayers();
@@ -2304,15 +2526,15 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
             L.polyline([[(a.lat + b.lat) / 2 + h, (a.lng + b.lng) / 2], [(c.lat + d.lat) / 2 + h, (c.lng + d.lng) / 2]], { color: OBJECT_TONES.shedEdge, weight: 1, opacity: 0.8, interactive: false }).addTo(into);
             hit(top);
         } else if (o.kind === 'gate') {
-            const h = liftM(Number(o.height_m) || 2.2);
-            const ends = gateEnds(o);
-            // The opening on the ground (dashed), then a pillar at each end.
-            L.polyline(ends.map((p) => [p.lat, p.lng]), { color: OBJECT_TONES.gateEdge, weight: 2, opacity: 0.8, dashArray: '3 4', interactive: false }).addTo(into);
-            for (const p of ends) {
-                const pillar = objectRect({ latitude: p.lat, longitude: p.lng, rotation_deg: o.rotation_deg }, 0.5, 0.5);
-                if (h) L.polygon([[pillar[0].lat, pillar[0].lng], [pillar[1].lat, pillar[1].lng], [pillar[1].lat + h, pillar[1].lng], [pillar[0].lat + h, pillar[0].lng]], { stroke: false, fillColor: OBJECT_TONES.gateEdge, fillOpacity: 0.95, interactive: false }).addTo(into);
-                const top = L.polygon(pillar.map((q) => [q.lat + h, q.lng]), { color: outline?.color || OBJECT_TONES.gateEdge, weight: outline?.weight || 1, fillColor: OBJECT_TONES.gate, fillOpacity: 1, interactive: Boolean(onSelect) }).addTo(into);
-                hit(top);
+            // Its status (hours and announcements) closes the sliding gate; the editor shows it open.
+            const status = gateStatusOf ? gateStatusOf(o) : null;
+            const top = drawGate25D(into, o, liftM, hit, outline, { sun, closed: status?.open === false, selectable: Boolean(onSelect) });
+            // Named gates get a chip like a building's: "Main Gate · Open".
+            if (labels && String(o.name || '').trim()) {
+                L.marker(top, {
+                    icon: L.divIcon({ className: '', html: gateLabelHtml(o, status), iconSize: [0, 0] }),
+                    interactive: false, keyboard: false,
+                }).addTo(frontLayer || into);
             }
         }
         // The selected one gets a handle to drag it somewhere else (tapping the map also moves it).
@@ -2324,6 +2546,7 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
         }
     }
     if (framed && framed.kind !== 'gate') drawTransformFrame(frontLayer || layer, framed, onTransform);
+    if (framed && framed.kind === 'gate' && snapGateEnd) drawGatePillarHandles(frontLayer || layer, framed, onTransform, snapGateEnd);
 }
 
 /**
@@ -2421,6 +2644,42 @@ const PARKING_SIGN_ICON = L.divIcon({
 });
 
 // A round green grip with four arrows, on the selected campus object's base point.
+// A gate's pillar as a handle: a stone square with a green edge, dragged to set where the opening ends.
+const PILLAR_HANDLE_ICON = L.divIcon({
+    className: '',
+    html: '<div style="width:22px;height:22px;border-radius:4px;background:#f6f1e6;border:3px solid #22c55e;box-shadow:0 2px 6px rgba(0,0,0,0.45);cursor:grab" role="img" aria-label="Drag this pillar"></div>',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+});
+
+/**
+ * The selected gate's two pillars as handles: drag one and the opening runs from the other pillar to
+ * where it is dropped, snapped onto a wall or a wall's loose end (snapGateEnd), so a gate can span the
+ * gap between two walls. A dashed line shows the opening while dragging; onTransform gets the new
+ * centre, width and facing when it is let go.
+ */
+function drawGatePillarHandles(into, gate, onTransform, snapGateEnd) {
+    const ends = gateEnds(gate);
+    const ghost = L.polyline([], { color: '#22c55e', weight: 3, dashArray: '6 5', opacity: 0, interactive: false }).addTo(into);
+    ends.forEach((end, i) => {
+        const other = ends[1 - i];
+        const m = L.marker([end.lat, end.lng], { icon: PILLAR_HANDLE_ICON, draggable: true, zIndexOffset: 2100, keyboard: false, title: 'Drag this pillar onto a wall' });
+        m.on('drag', () => {
+            const p = m.getLatLng();
+            const s = snapGateEnd(p.lat, p.lng);
+            ghost.setLatLngs([[other.lat, other.lng], [s.lat, s.lng]]);
+            ghost.setStyle({ opacity: 1 });
+        });
+        m.on('dragend', () => {
+            const p = m.getLatLng();
+            const s = snapGateEnd(p.lat, p.lng);
+            onTransform(i === 0 ? gateFromEnds(s, other) : gateFromEnds(other, s));
+        });
+        m.on('click', (e) => L.DomEvent.stopPropagation(e));
+        m.addTo(into);
+    });
+}
+
 const MOVE_HANDLE_ICON = L.divIcon({
     className: '',
     html: '<div style="width:34px;height:34px;border-radius:50%;background:#22c55e;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;cursor:grab" role="img" aria-label="Drag to move">'

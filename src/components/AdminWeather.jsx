@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { C, TYPE, TAP } from '../uiTokens';
 import { heatCategory, heatLabel } from '../heatIndex';
@@ -181,6 +181,7 @@ function niceTicks(min, max, count = 5) {
 function TimeChart({ points, lines, dots = [], rug = null, yDomain, yFormat, height = 230, label }) {
     const [ref, width] = useWidth();
     const [hover, setHover] = useState(null);
+    const fillId = useId().replace(/:/g, '');
     const m = { top: 10, right: 12, bottom: 26 + (rug ? 16 : 0), left: 44 };
     const w = Math.max(0, width - m.left - m.right);
     const h = height - m.top - m.bottom;
@@ -213,7 +214,13 @@ function TimeChart({ points, lines, dots = [], rug = null, yDomain, yFormat, hei
         if (cur.length) segs.push(cur);
         // Connectors across gaps (no data recorded in between), so the trend still reads.
         const bridges = segs.slice(1).map((seg, i) => [segs[i][segs[i].length - 1], seg[0]]);
-        return { ...line, segs, bridges };
+        // The wash under the line: the whole run, gaps bridged as the line is, closed down to the baseline.
+        const run = segs.flat();
+        const base = m.top + h;
+        const area = run.length > 1
+            ? `M${run[0][0]},${base} ${run.map((pt) => `L${pt[0]},${pt[1]}`).join(' ')} L${run[run.length - 1][0]},${base}Z`
+            : null;
+        return { ...line, segs, bridges, area };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }), [points, lines, width, y0, y1]);
 
@@ -267,6 +274,19 @@ function TimeChart({ points, lines, dots = [], rug = null, yDomain, yFormat, hei
                     {xTicks.map((t, i) => (
                         <text key={t} x={x(t)} y={height - 6} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'} fontSize="11" fill={AXIS_TEXT}>{xLabel(t)}</text>
                     ))}
+                    {/* A soft wash of each line's own colour under it, fading to nothing at the baseline:
+                        the shape of the curve reads at a glance, without a solid block hiding the other line. */}
+                    <defs>
+                        {paths.map((line) => (
+                            <linearGradient key={line.key} id={`${fillId}-${line.key}`} x1="0" y1={m.top} x2="0" y2={m.top + h} gradientUnits="userSpaceOnUse">
+                                <stop offset="0" stopColor={line.color} stopOpacity="0.24" />
+                                <stop offset="1" stopColor={line.color} stopOpacity="0" />
+                            </linearGradient>
+                        ))}
+                    </defs>
+                    {paths.map((line) => (line.area
+                        ? <path key={`${line.key}-area`} d={line.area} fill={`url(#${fillId}-${line.key})`} stroke="none" pointerEvents="none" />
+                        : null))}
                     {rug && points.map((p, i) => {
                         const state = rug(p);
                         if (!state) return null;

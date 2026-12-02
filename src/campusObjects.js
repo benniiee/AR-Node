@@ -12,9 +12,81 @@ export const OBJECT_KINDS = [
     { value: 'tree', label: 'Tree', defaults: { height_m: 6, width_m: 5, form: 'round' } },
     { value: 'bench', label: 'Bench', defaults: { length_m: 1.8, width_m: 0.5, height_m: 0.45 } },
     { value: 'shed', label: 'Shed', defaults: { width_m: 3, length_m: 4, height_m: 2.6 } },
-    { value: 'gate', label: 'Gate', defaults: { width_m: 3, height_m: 2.2 } },
+    { value: 'gate', label: 'Gate', defaults: { width_m: 4, height_m: 2.6 } },
     { value: 'parking', label: 'Parking', defaults: { width_m: 16, length_m: 20 } },
 ];
+
+/** Who a gate is for (app/Models/CampusObject.php GATE_ACCESS); empty means everyone. */
+export const GATE_ACCESS = [
+    { value: 'everyone', label: 'Everyone (people and vehicles)' },
+    { value: 'vehicles', label: 'Vehicles only' },
+    { value: 'staff', label: 'Staff only' },
+];
+
+/**
+ * The objects with only the gates a walker may use now: a gate for everyone (not vehicles or staff only)
+ * that is not closed by its hours or an announcement. `statusOf(gate)` is openingHours.gateStatus bound
+ * to the closures and the time. For routing; the map still draws every gate, closed ones shut.
+ */
+export function walkableGates(objects, statusOf) {
+    return (objects || []).filter((o) => o?.kind !== 'gate'
+        || ((o.access || 'everyone') === 'everyone' && statusOf(o)?.open !== false));
+}
+
+/** How a gate looks (app/Models/CampusObject.php GATE_STYLES); empty means plain. */
+export const GATE_STYLES = [
+    { value: 'plain', label: 'Plain', hint: 'Stone pillars and a dark steel sliding gate.' },
+    { value: 'framed', label: 'Framed', hint: 'White pillars with a beam across the top, a red gate with diagonal bars, and a pedestrian side gate.' },
+    { value: 'arch', label: 'Arch with sign', hint: 'Tall posts holding a signboard over the gate, a red tube-steel gate.' },
+];
+
+/** A gate's name for labels and lists: its own, else "Gate". */
+export const gateName = (g) => String(g?.name || '').trim() || 'Gate';
+
+// ── Gates as destinations (/map): id "g:<id>" in the destination list ────
+const GATE_PREFIX = 'g:';
+
+/** "g:5" for gate 5. */
+export const gateDestinationId = (id) => `${GATE_PREFIX}${id}`;
+
+/** The gate id in a destination id, or null for any other destination. */
+export function parseGateDestination(destId) {
+    const s = String(destId ?? '');
+    if (!s.startsWith(GATE_PREFIX)) return null;
+    const id = Number(s.slice(GATE_PREFIX.length));
+    return Number.isFinite(id) ? id : null;
+}
+
+/** Gates people can look up and be routed to: named, and for everyone or vehicles (not staff only). */
+export function searchableGates(objects) {
+    return (objects || []).filter((o) => o?.kind === 'gate' && String(o.name || '').trim() && o.access !== 'staff');
+}
+
+/** A gate as an entry of the destination list (same shape as a place, so it sorts, searches and groups alike). */
+export function gateDestination(g) {
+    return {
+        id: gateDestinationId(g.id), type: 'gate', is_gate: true, gate_id: g.id,
+        name: gateName(g), building_id: null, floor_level: 0,
+        latitude: Number(g.latitude), longitude: Number(g.longitude),
+    };
+}
+
+/**
+ * Where a route to a gate may end: the ground-level walk nodes nearest it (within `maxM`), nearest
+ * first. Both sides of the wall count; the router keeps the shorter route from where you are.
+ */
+export function gateTargets(g, walkNodes, { limit = 3, maxM = 40 } = {}) {
+    const lat = Number(g?.latitude);
+    const lng = Number(g?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return [];
+    return (walkNodes || [])
+        .filter((n) => Number(n.floor_level || 0) === 0 && Number.isFinite(+n.latitude) && Number.isFinite(+n.longitude))
+        .map((n) => ({ id: n.id, d: Math.hypot(...toLocalMeters(+n.latitude, +n.longitude, lat, lng)) }))
+        .filter((n) => n.d <= maxM)
+        .sort((a, b) => a.d - b.d)
+        .slice(0, limit)
+        .map((n) => n.id);
+}
 
 /** Parking stalls: 2.5 m wide and 5 m deep; a lot this wide or more gets two rows facing a driveway. */
 export const STALL_W = 2.5;
@@ -566,22 +638,87 @@ export function snapGateToWall(borders, lat, lng) {
 }
 
 /**
- * The walls with each gate's opening cut out, for the router and the wall drawing: a wall stretch with a
- * gate on it becomes two stretches with a gap the gate's width. Gates not on a wall change nothing.
- * The cut pieces get new group ids (from 50000 up), so their open ends are new turning points.
+ * Where a gate's pillar dragged to (lat, lng) goes: onto a wall's loose end when one is within 1.5 m (so
+ * a gate can bridge the gap between two walls), else onto the nearest wall within 3 m, else where it was
+ * dropped. Returns { lat, lng, snapped: 'end' | 'wall' | null }.
+ */
+export function snapGateEnd(borders, lat, lng) {
+    let end = null;
+    for (const g of borders || []) {
+        const c = g?.coordinates || [];
+        for (const q of c.length ? [c[0], c[c.length - 1]] : []) {
+            const d = Math.hypot(...toLocalMeters(+q.lat, +q.lng, lat, lng));
+            if (d <= 1.5 && (!end || d < end.d)) end = { d, lat: +q.lat, lng: +q.lng };
+        }
+    }
+    if (end) return { lat: end.lat, lng: end.lng, snapped: 'end' };
+    const w = nearestWallPoint(borders, lat, lng, 3);
+    return w ? { lat: w.lat, lng: w.lng, snapped: 'wall' } : { lat, lng, snapped: null };
+}
+
+/** A gate from its two pillars: centre, opening width (1 to 30 m) and facing along the opening. */
+export function gateFromEnds(a, b) {
+    const [e, n] = toLocalMeters(+b.lat, +b.lng, +a.lat, +a.lng);
+    const width = Math.min(30, Math.max(1, Math.hypot(e, n)));
+    const mid = fromLocalMeters(+a.lat, +a.lng, e / 2, n / 2);
+    return {
+        latitude: mid.latitude,
+        longitude: mid.longitude,
+        width_m: Math.round(width * 10) / 10,
+        rotation_deg: Math.round(((((Math.atan2(e, n) * 180) / Math.PI) + 360) % 360) * 10) / 10,
+    };
+}
+
+// How far either side of the line between a gate's pillars a wall still counts as "in the opening".
+const OPENING_REACH_M = 0.75;
+
+/**
+ * The walls with each gate's opening cut out, for the router and the wall drawing. The opening is the
+ * line between the gate's two pillars: every stretch of wall lying along it (within OPENING_REACH_M)
+ * is removed, so a gate in the middle of one wall opens a gap its width, and a gate bridging two walls
+ * opens whatever of either wall it covers. Gates away from every wall change nothing. The cut pieces
+ * get new group ids (from 50000 up), so their open ends are new turning points.
  */
 export function bordersWithGates(borders, objects) {
-    const gates = (objects || []).filter((o) => o?.kind === 'gate');
+    const gates = (objects || []).filter((o) => o?.kind === 'gate' && Number.isFinite(+o.latitude) && Number.isFinite(+o.longitude));
     if (!gates.length || !(borders || []).length) return borders || [];
-    // Cuts per wall: { groupId -> [{ index, t0, t1 }] } as fractions of the segment the gate sits on.
+    // Cuts per wall: { group -> [{ index, t0, t1 }] } as fractions of the segment they fall on.
     const cuts = new Map();
     for (const g of gates) {
-        const w = nearestWallPoint(borders, Number(g.latitude), Number(g.longitude), 2.5);
-        if (!w) continue;
-        const half = num(g.width_m, 3) / 2 / w.lengthM;
-        const list = cuts.get(w.group) || [];
-        list.push({ index: w.index, t0: Math.max(0, w.t - half), t1: Math.min(1, w.t + half) });
-        cuts.set(w.group, list);
+        const lat0 = +g.latitude;
+        const lng0 = +g.longitude;
+        const half = num(g.width_m, 3) / 2;
+        const rot = ((Number(g.rotation_deg) || 0) * Math.PI) / 180;
+        const ue = Math.sin(rot);
+        const un = Math.cos(rot);
+        // A point in the gate's frame: u along the opening, v across it.
+        const frame = (q) => {
+            const [e, n] = toLocalMeters(+q.lat, +q.lng, lat0, lng0);
+            return [e * ue + n * un, e * un - n * ue];
+        };
+        for (const w of borders) {
+            const c = w?.coordinates || [];
+            for (let i = 1; i < c.length; i += 1) {
+                const [au, av] = frame(c[i - 1]);
+                const [bu, bv] = frame(c[i]);
+                // Clip the segment to the box |u| <= half, |v| <= reach (Liang-Barsky).
+                let t0 = 0;
+                let t1 = 1;
+                const clip = (p, q) => {
+                    if (Math.abs(p) < 1e-12) return q >= 0;
+                    const r = q / p;
+                    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+                    return true;
+                };
+                const du = bu - au;
+                const dv = bv - av;
+                if (clip(-du, au + half) && clip(du, half - au) && clip(-dv, av + OPENING_REACH_M) && clip(dv, OPENING_REACH_M - av) && t1 - t0 > 1e-6) {
+                    const list = cuts.get(w) || [];
+                    list.push({ index: i, t0, t1 });
+                    cuts.set(w, list);
+                }
+            }
+        }
     }
     if (!cuts.size) return borders;
     let nextId = 50000;
@@ -594,7 +731,13 @@ export function bordersWithGates(borders, objects) {
         const pieces = [];
         let cur = [c[0]];
         for (let i = 1; i < c.length; i += 1) {
-            const here = list.filter((k) => k.index === i).sort((a, b) => a.t0 - b.t0);
+            // Overlapping cuts on one segment (two gates side by side) merge into one gap.
+            const here = list.filter((k) => k.index === i).sort((a, b) => a.t0 - b.t0)
+                .reduce((acc, k) => {
+                    const last = acc[acc.length - 1];
+                    if (last && k.t0 <= last.t1) last.t1 = Math.max(last.t1, k.t1); else acc.push({ ...k });
+                    return acc;
+                }, []);
             for (const k of here) {
                 if (k.t0 > 0) cur.push(lerp(i, k.t0));
                 if (cur.length >= 2) pieces.push(cur);
@@ -606,4 +749,16 @@ export function bordersWithGates(borders, objects) {
         pieces.forEach((coords) => { out.push({ ...g, group_id: nextId, coordinates: coords }); nextId += 1; });
     }
     return out;
+}
+
+/**
+ * Closed gates as walls of their own, for the router: a line across each one's opening (pillar to
+ * pillar). A gate inside one wall is shut by that wall anyway; one bridging two walls needs this, or
+ * its gap would stay open while the gate is closed.
+ */
+export function gateBarriers(gates) {
+    return (gates || []).filter((g) => g?.kind === 'gate').map((g, i) => ({
+        group_id: 60000 + i,
+        coordinates: gateEnds(g).map((q) => ({ lat: q.lat, lng: q.lng })),
+    }));
 }

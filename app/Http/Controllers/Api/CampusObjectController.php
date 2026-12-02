@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CampusObject;
+use App\Services\OpeningHours;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -54,7 +55,8 @@ class CampusObjectController extends Controller
     }
 
     /**
-     * Only a tree has a form; for the other kinds it is cleared.
+     * Only a tree has a form, only a parking lot has cars, and only a gate has a name, hours, an access
+     * and a guard house; for the other kinds they are cleared.
      *
      * @return array<string, mixed>
      */
@@ -77,7 +79,31 @@ class CampusObjectController extends Controller
             'parking_cars' => ['sometimes', 'nullable', 'array', 'max:100'],
             'parking_cars.*.type' => ['required_with:parking_cars', Rule::in(['sedan', 'suv', 'pickup', 'van', 'hatchback'])],
             'parking_cars.*.stall' => ['required_with:parking_cars', 'integer', 'min:0', 'max:99'],
+            'name' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'access' => ['sometimes', 'nullable', Rule::in(CampusObject::GATE_ACCESS)],
+            'guardhouse' => ['sometimes', 'boolean'],
+            'style' => ['sometimes', 'nullable', Rule::in(CampusObject::GATE_STYLES)],
+            'sign_text' => ['sometimes', 'nullable', 'string', 'max:60'],
+            ...OpeningHours::rules(),
         ]);
+
+        if ($kind === 'gate') {
+            foreach (['name', 'sign_text'] as $field) {
+                if (array_key_exists($field, $data)) {
+                    $data[$field] = ($text = trim((string) $data[$field])) === '' ? null : $text;
+                }
+            }
+            if (array_key_exists('opening_hours', $data)) {
+                $data['opening_hours'] = OpeningHours::normalize($data['opening_hours']);
+            }
+        } else {
+            $data['name'] = null;
+            $data['opening_hours'] = null;
+            $data['access'] = null;
+            $data['guardhouse'] = false;
+            $data['style'] = null;
+            $data['sign_text'] = null;
+        }
 
         if ($kind !== 'tree') {
             $data['form'] = null;

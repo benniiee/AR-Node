@@ -2,6 +2,7 @@
 // (routeService.js). Pure: plain data in, plain data out, so it can run in a Web Worker.
 import { computeRoute, pathwayWaypoints } from './pathfinding.js';
 import { routeToBuilding } from './buildingDestinations.js';
+import { gateTargets } from './campusObjects.js';
 import { shadeMap } from './shadeRouting.js';
 
 /**
@@ -19,6 +20,19 @@ export function prepareMap(map) {
         // rerouting reuses it instead of rebuilding the whole Gabriel graph.
         graphs: new Map(),
     };
+}
+
+/** A route to a gate: the shortest of the routes to the walk nodes beside it (either side of the wall). */
+function routeToGate(gate, walkNodes, routeTo) {
+    let best = null;
+    let firstFail = null;
+    for (const id of gateTargets(gate, walkNodes)) {
+        const r = routeTo(id);
+        if (r?.success) {
+            if (!best || r.total_distance_meters < best.total_distance_meters) best = r;
+        } else if (!firstFail) firstFail = r;
+    }
+    return best || firstFail || { success: false, message: 'No walking path reaches this gate yet.' };
 }
 
 /**
@@ -48,7 +62,10 @@ export function solveRoute(m, req) {
         closedBuildingIds: req.closedBuildingIds,
     });
     const target = req.buildingId != null ? (m.buildings || []).find((b) => b.id === req.buildingId) : null;
-    const result = target ? routeToBuilding(target, m.walkNodes, routeTo) : routeTo(req.destId);
+    const gate = req.gateId != null ? (m.objects || []).find((o) => o.kind === 'gate' && o.id === req.gateId) : null;
+    const result = target ? routeToBuilding(target, m.walkNodes, routeTo)
+        : gate ? routeToGate(gate, m.walkNodes, routeTo)
+            : routeTo(req.destId);
     // A hot day rewrites the graph every sun time; keep the last few and drop the rest.
     if (graphs.size > 12) {
         for (const key of graphs.keys()) {

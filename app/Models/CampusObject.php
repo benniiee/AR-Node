@@ -21,6 +21,12 @@ use Illuminate\Database\Eloquent\Model;
  * @property float|null $length_m
  * @property string|null $form
  * @property int $seed
+ * @property string|null $name
+ * @property array<string, list<array{0: string, 1: string}>>|null $opening_hours
+ * @property string|null $access
+ * @property bool $guardhouse
+ * @property string|null $style
+ * @property string|null $sign_text
  */
 class CampusObject extends Model
 {
@@ -33,7 +39,13 @@ class CampusObject extends Model
     /** A tree's shape (src/campusObjects.js TREE_FORMS). */
     public const TREE_FORMS = ['round', 'spreading', 'canopy', 'tall', 'palm', 'banana'];
 
-    protected $fillable = ['kind', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed', 'parking_cars'];
+    /** Who a gate is for (src/campusObjects.js GATE_ACCESS); null means everyone. */
+    public const GATE_ACCESS = ['everyone', 'vehicles', 'staff'];
+
+    /** How a gate looks (src/campusObjects.js GATE_STYLES); null means plain. */
+    public const GATE_STYLES = ['plain', 'framed', 'arch'];
+
+    protected $fillable = ['kind', 'name', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed', 'parking_cars', 'opening_hours', 'access', 'guardhouse', 'style', 'sign_text'];
 
     /**
      * @return array<string, string>
@@ -49,6 +61,8 @@ class CampusObject extends Model
             'length_m' => 'float',
             'seed' => 'integer',
             'parking_cars' => 'array',
+            'opening_hours' => 'array',
+            'guardhouse' => 'boolean',
         ];
     }
 }

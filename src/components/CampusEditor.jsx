@@ -67,6 +67,21 @@ const MOVE_ICON = L.divIcon({
     iconAnchor: [18, 18],
 });
 
+// A building site's materials yard: drag the stacked blocks to where the pallets should sit.
+const YARD_ICON = L.divIcon({
+    className: '',
+    html: `<div class="cf-move cf-yard" title="Drag to where the blocks are kept"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 19h18M4 19v-5h7v5M13 19v-5h7v5M8.5 14V9h7v5"/></svg></div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+});
+
+/** Where the materials go until moved by hand: 6 m south of the outline, below its middle. */
+const defaultYard = (pts) => {
+    const c = polygonCentroid(pts);
+    const south = Math.min(...pts.map((p) => p.lat));
+    return { lat: south - 6 / 111320, lng: c.lng };
+};
+
 /** Middle of a shape: area centre for an outline, point average for a line. */
 const shapeCentre = (pts, isPolygon) => (isPolygon && pts.length >= 3
     ? polygonCentroid(pts)
@@ -222,6 +237,8 @@ export default function CampusEditor({
     // the admin's to set. Paths and bridges are always existing.
     const [buildingStatus, setBuildingStatus] = useState(record?.status === 'under_construction' ? 'under_construction' : 'existing');
     const [constructionStyle, setConstructionStyle] = useState(record?.construction_style || 'crane');
+    // Where the site keeps its blocks; null = beside the crane, placed automatically.
+    const [siteYard, setSiteYard] = useState(record?.site_yard || null);
     const status = isBuilding ? buildingStatus : 'existing';
     // Legacy column, kept as it was: the campus now comes from the campus areas.
     const campus = record?.campus === 'B' ? 'B' : 'A';
@@ -297,6 +314,25 @@ export default function CampusEditor({
         layerRef.current = layer;
         return () => { layer.remove(); layerRef.current = null; };
     }, [map]);
+
+    // The materials yard handle, on whenever an admin edits a building under construction.
+    const showYard = isBuilding && canChangeDepartment && buildingStatus === 'under_construction' && points.length >= 3;
+    useEffect(() => {
+        if (!map || !showYard) return undefined;
+        const at = siteYard || defaultYard(points);
+        const handle = L.marker([at.lat, at.lng], {
+            icon: YARD_ICON, draggable: true, bubblingMouseEvents: false, zIndexOffset: 1150,
+            keyboard: true, title: 'Drag to where the blocks are kept',
+        }).addTo(map);
+        const stamp = () => { vertexPressAt.current = Date.now(); };
+        handle.on('mousedown', stamp);
+        handle.on('dragend', (e) => {
+            stamp();
+            const ll = e.target.getLatLng();
+            setSiteYard({ lat: ll.lat, lng: ll.lng });
+        });
+        return () => { handle.remove(); };
+    }, [map, showYard, siteYard, points]);
 
     // Base-map shapes, read once from the tile archive.
     useEffect(() => {
@@ -492,6 +528,7 @@ export default function CampusEditor({
                 setPoints((prev) => prev.map((p) => ({ lat: p.lat + d.lat, lng: p.lng + d.lng })));
                 setDoors((prev) => prev.map((p) => ({ lat: p.lat + d.lat, lng: p.lng + d.lng })));
                 setShift((sh) => ({ lat: sh.lat + d.lat, lng: sh.lng + d.lng }));
+                setSiteYard((y) => (y ? { lat: y.lat + d.lat, lng: y.lng + d.lng } : y));
             });
         }
 
@@ -682,7 +719,7 @@ export default function CampusEditor({
                     floors: clampInt(floors, 1, 50, 1),
                     height_m: heightM.trim() === '' ? null : Math.min(200, Math.max(2, Number(heightM) || 0)) || null,
                     status,
-                    ...(canChangeDepartment ? { construction_style: constructionStyle } : {}),
+                    ...(canChangeDepartment ? { construction_style: constructionStyle, site_yard: siteYard } : {}),
                     campus,
                     polygon: points,
                     // Re-snapped onto the (possibly reshaped) outline; doors left
@@ -1064,6 +1101,16 @@ export default function CampusEditor({
                                     <option value="workers">Construction workers</option>
                                     <option value="workers_crane">Construction workers + crane</option>
                                 </select>
+                                {canChangeDepartment && (
+                                    <span className="ui-hint">
+                                        {siteYard
+                                            ? 'The blocks sit where you dragged the orange handle on the map.'
+                                            : 'The blocks sit beside the crane. Drag the orange handle on the map to keep them clear of walls and other buildings.'}
+                                    </span>
+                                )}
+                                {canChangeDepartment && siteYard && (
+                                    <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setSiteYard(null)}>Reset to automatic</button>
+                                )}
                             </div>
                         )}
                         <div className="ui-field">
@@ -1347,4 +1394,5 @@ export const CAMPUS_EDITOR_CSS = `
     }
     .leaflet-marker-icon:hover > .cf-move { transform: scale(1.08); }
     .leaflet-dragging .cf-move { transform: scale(1.12); }
+    .cf-yard { background: #b45309; }
 `;

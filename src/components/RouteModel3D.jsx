@@ -9,7 +9,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, gateEnds, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
+import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
@@ -171,7 +171,7 @@ function addBars(into, segments, size, material) {
  * How far along it is comes from `seed` (the building's id), so it looks the same every time.
  * `ring`: its outline in scene coordinates ({x, z}), `height` its finished height (m).
  */
-export function drawConstructionSite(into, ring, height, floors, seed, style = 'crane', otherRings = []) {
+export function drawConstructionSite(into, ring, height, floors, seed, style = 'crane', otherRings = [], yard = null) {
     const rand = seededRandom((Number(seed) || 1) * 7 + 3);
     const levels = Math.max(1, Number(floors) || 1);
     const storeyH = height / levels;
@@ -322,11 +322,27 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         return g;
     };
 
-    // Pallets of blocks waiting on the ground beside the site.
+    // Pallets of blocks waiting on the ground: where the admin put the yard ({x, z}), else beside the crane.
+    const yardAt = yard || { x: sitePos.x - 4.5, z: sitePos.z + 2.6 };
+    // Where a carrier sets blocks down: by the long side at t, or, for a yard placed by hand, on the
+    // building side nearest the yard, so nobody walks through the building.
+    const dropAt = (t) => {
+        if (!yard) return { x: long.a.x + long.d.x * long.len * t + long.n.x * 1.9, z: long.a.z + long.d.z * long.len * t + long.n.z * 1.9 };
+        let best = null;
+        for (const side of sides) {
+            const k = Math.max(0, Math.min(side.len, (yard.x - side.a.x) * side.d.x + (yard.z - side.a.z) * side.d.z));
+            const q = { x: side.a.x + side.d.x * k, z: side.a.z + side.d.z * k };
+            const d = Math.hypot(yard.x - q.x, yard.z - q.z);
+            if (!best || d < best.d) best = { q, d, side };
+        }
+        const step = Math.min(1.9, best.d) / (best.d || 1);
+        const slide = (t - 0.35) * 6;
+        return { x: best.q.x + (yard.x - best.q.x) * step + best.side.d.x * slide, z: best.q.z + (yard.z - best.q.z) * step + best.side.d.z * slide };
+    };
     const piles = 3 + Math.floor(rand() * 3);
     for (let i = 0; i < piles; i += 1) {
         const groundPallet = makePallet(false);
-        groundPallet.position.set(sitePos.x - 3 - (i % 3) * 1.5, 0, sitePos.z + 2.6 + Math.floor(i / 3) * 1.3);
+        groundPallet.position.set(yardAt.x + 1.5 - (i % 3) * 1.5, 0, yardAt.z + Math.floor(i / 3) * 1.3);
         into.add(groundPallet);
     }
 
@@ -680,15 +696,15 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         });
 
         // 3. Carrying blocks between the ground pallet area and the building wall.
-        const cA = { x: sitePos.x - 2.2, z: sitePos.z + 1.8 };
-        const cB = { x: long.a.x + long.d.x * long.len * 0.45 + long.n.x * 1.9, z: long.a.z + long.d.z * long.len * 0.45 + long.n.z * 1.9 };
+        const cA = { x: yardAt.x + 2.3, z: yardAt.z - 0.8 };
+        const cB = dropAt(0.45);
         addWorker({ vest: 0xf97316, helmet: 0xf97316, action: 'carry' }, {
             action: 'carry', a: cA, b: cB, y: 0, speed: 0.72,
         });
 
         // 3b. Second worker carrying blocks from another pallet stack.
-        const c2A = { x: sitePos.x - 4.0, z: sitePos.z + 2.8 };
-        const c2B = { x: long.a.x + long.d.x * long.len * 0.25 + long.n.x * 1.9, z: long.a.z + long.d.z * long.len * 0.25 + long.n.z * 1.9 };
+        const c2A = { x: yardAt.x + 0.5, z: yardAt.z + 0.2 };
+        const c2B = dropAt(0.25);
         addWorker({ vest: 0xeab308, helmet: 0xfacc15, action: 'carry' }, {
             action: 'carry', a: c2A, b: c2B, y: 0, speed: 0.64,
         });
@@ -709,7 +725,7 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         });
 
         // 6. Drinking coffee & eating bread/lunch beside the pallets.
-        const lunchPos = { x: sitePos.x - 4.5, z: sitePos.z + 1.4 };
+        const lunchPos = { x: yardAt.x, z: yardAt.z - 1.2 };
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, shirt: 0x475569, action: 'lunch' }, {
             action: 'lunch', pos: lunchPos, y: 0, yaw: Math.atan2(cx - lunchPos.x, cz - lunchPos.z) + 0.5,
         });
@@ -1889,7 +1905,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         if (b.status === 'under_construction') {
             // Being built: a frame with hollow-block walls going up, scaffolding, and crane / workers.
             drawConstructionSite(group, ring, height, b.floors, b.id, b.construction_style || 'crane',
-                footprints.filter((f) => f.id !== b.id).map((f) => f.ring));
+                footprints.filter((f) => f.id !== b.id).map((f) => f.ring), b.site_yard ? xz(+b.site_yard.lat, +b.site_yard.lng) : null);
         }
         // Its outside as its department dressed it (Building Studio), or the plain look with windows.
         const roofTop = b.status === 'under_construction' ? height : drawBuildingExterior(group, {
@@ -2105,6 +2121,35 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const shedMat = new THREE.MeshStandardMaterial({ color: 0x8d9f96, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide });
         const postMat3 = new THREE.MeshStandardMaterial({ color: 0x5b5f63, roughness: 0.7 });
         const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe6dabd, roughness: 0.95 });
+        // A gate's caps, its steel sliding gate, and a guard house (as on the 2.5D map).
+        const capMat = new THREE.MeshStandardMaterial({ color: 0xf6f1e6, roughness: 0.9 });
+        const gateSteel = new THREE.MeshStandardMaterial({ color: 0x2f3136, roughness: 0.45, metalness: 0.6 });
+        const boothMat = new THREE.MeshStandardMaterial({ color: 0xe8ebef, roughness: 0.85 });
+        const boothRoofMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.7 });
+        const gateRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
+        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f5, roughness: 0.9 });
+        const boardMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 });
+        const rustRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2 });
+        // An arch's signboard: its words painted on both faces (a canvas texture), the rim plain.
+        const signMaterial = (text) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 128;
+            const g = canvas.getContext('2d');
+            if (!g) return boardMat;
+            g.fillStyle = '#7c2d12';
+            g.fillRect(0, 0, canvas.width, canvas.height);
+            g.fillStyle = '#fde68a';
+            g.font = '800 64px system-ui, sans-serif';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillText(text.toUpperCase(), 512, 68, 980);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 });
+            // Box faces: +x, -x (the two faces across the wall carry the words), then +y, -y, +z, -z.
+            return [face, face, boardMat, boardMat, boardMat, boardMat];
+        };
         const box = (w, h, d, mat, x, y, z, rotY = 0) => {
             const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
             m.position.set(x, y, z);
@@ -2229,11 +2274,59 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 const cz = inner.reduce((s, q) => s + q.z, 0) / 4;
                 box(0.45, 0.06, (Number(o.length_m) || 4) * 0.7, woodMat, cx, 0.45, cz, rotY);
             } else if (o.kind === 'gate') {
-                const h = Number(o.height_m) || 2.2;
-                for (const p of gateEnds(o)) {
-                    const c = xz(p.lat, p.lng);
-                    box(0.5, h, 0.5, pillarMat, c.x, h / 2, c.z, rotY);
-                    box(0.62, 0.12, 0.62, pillarMat, c.x, h + 0.06, c.z, rotY);
+                // u: metres along the wall; v: across it (the same frame and styles as the 2.5D gate).
+                const style = o.style === 'framed' || o.style === 'arch' ? o.style : 'plain';
+                const rot = ((Number(o.rotation_deg) || 0) * Math.PI) / 180;
+                const at = (u, v) => {
+                    const q = fromLocalMeters(+o.latitude, +o.longitude, Math.sin(rot) * u + Math.cos(rot) * v, Math.cos(rot) * u - Math.sin(rot) * v);
+                    return xz(q.latitude, q.longitude);
+                };
+                const W = Math.max(1, Number(o.width_m) || 4);
+                const H = Math.max(1.2, Number(o.height_m) || 2.6);
+                const half = W / 2;
+                const steel = style === 'plain' ? gateSteel : gateRed;
+                if (style === 'plain') {
+                    for (const u of [-half, half]) {
+                        const c = at(u, 0);
+                        box(0.7, H, 0.7, pillarMat, c.x, H / 2, c.z, rotY);
+                        box(0.9, 0.18, 0.9, capMat, c.x, H + 0.09, c.z, rotY);
+                    }
+                } else if (style === 'framed') {
+                    const PH = H + 0.4;
+                    const posts = W >= 3.6 ? [-half, half - 1.3, half] : [-half, half];
+                    for (const u of posts) {
+                        const c = at(u, 0);
+                        box(0.6, PH, 0.6, whiteMat, c.x, PH / 2, c.z, rotY);
+                    }
+                    const mid = at(0, 0);
+                    box(0.4, 0.35, W + 0.6, whiteMat, mid.x, PH + 0.175, mid.z, rotY);
+                } else {
+                    const AH = Math.max(H + 2.2, 4.8);
+                    for (const u of [-half, half]) {
+                        const c = at(u, 0);
+                        box(0.44, AH, 0.44, pillarMat, c.x, AH / 2, c.z, rotY);
+                    }
+                    const mid = at(0, 0);
+                    const text = String(o.sign_text || o.name || '').trim();
+                    const board = box(0.24, 1.1, W + 0.8, text ? signMaterial(text) : boardMat, mid.x, AH - 0.55, mid.z, rotY);
+                    board.userData.gateSign = true;
+                }
+                // The sliding gate, slid back along the wall (open): two rails and upright bars.
+                const leafH = Math.min(H - 0.3, style === 'framed' ? 2.2 : 2);
+                const from = half + 0.35;
+                const to = half - 0.35 + W;
+                const mid = at((from + to) / 2, 0);
+                for (const y of [0.15, leafH]) box(0.06, 0.08, to - from, steel, mid.x, y, mid.z, rotY);
+                if (style !== 'plain') box(0.05, 0.4, to - from, steel, mid.x, 0.3, mid.z, rotY);
+                const bars = Math.max(3, Math.round((to - from) / 0.28));
+                for (let i = 0; i <= bars; i += 1) {
+                    const c = at(from + ((to - from) * i) / bars, 0);
+                    box(0.04, leafH - 0.15, 0.04, steel, c.x, (leafH + 0.15) / 2, c.z, rotY);
+                }
+                if (o.guardhouse) {
+                    const c = at(half + 1.6, 2.1);
+                    box(2.2, 2.6, 2.4, boothMat, c.x, 1.3, c.z, rotY);
+                    box(2.7, 0.2, 2.9, style === 'arch' ? rustRoofMat : boothRoofMat, c.x, 2.7, c.z, rotY);
                 }
             }
         }

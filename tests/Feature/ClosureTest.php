@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Building;
+use App\Models\CampusObject;
 use App\Models\Closure;
 use App\Models\Department;
 use App\Models\Node;
@@ -173,5 +174,46 @@ class ClosureTest extends TestCase
             ->assertJsonPath('closures.0.reason', 'Building inspection');
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
         $this->getJson('/api/map-data')->assertJsonCount(2, 'closures');
+    }
+
+    public function test_an_admin_closes_one_gate_and_the_public_map_carries_it(): void
+    {
+        $gate = CampusObject::factory()->create(['kind' => 'gate', 'name' => 'Gate 2']);
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $this->postJson('/api/closures', ['reason' => 'Repairs', 'campus_object_id' => $gate->id, ...$this->today()])
+            ->assertCreated()
+            ->assertJsonPath('campus_object.name', 'Gate 2');
+
+        $closures = $this->getJson('/api/map-data')->assertOk()->json('closures');
+        $this->assertSame($gate->id, $closures[0]['campus_object_id']);
+    }
+
+    public function test_a_gate_announcement_is_for_a_gate_alone(): void
+    {
+        $tree = CampusObject::factory()->create(['kind' => 'tree']);
+        $gate = CampusObject::factory()->create(['kind' => 'gate']);
+        $building = Building::factory()->create();
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        // Only gates have hours to close.
+        $this->postJson('/api/closures', ['reason' => 'x', 'campus_object_id' => $tree->id, ...$this->today()])
+            ->assertUnprocessable()->assertJsonValidationErrors('campus_object_id');
+        // One target at a time.
+        $this->postJson('/api/closures', ['reason' => 'x', 'campus_object_id' => $gate->id, 'building_id' => $building->id, ...$this->today()])
+            ->assertUnprocessable()->assertJsonValidationErrors('scope');
+        // A special opening may be one gate's.
+        $this->postJson('/api/closures', ['kind' => 'open', 'campus_object_id' => $gate->id, ...$this->today()])
+            ->assertCreated();
+    }
+
+    public function test_only_an_admin_closes_a_gate(): void
+    {
+        $department = Department::factory()->create();
+        $gate = CampusObject::factory()->create(['kind' => 'gate']);
+        Sanctum::actingAs($this->staff($department));
+
+        $this->postJson('/api/closures', ['reason' => 'x', 'campus_object_id' => $gate->id, ...$this->today()])
+            ->assertForbidden();
     }
 }

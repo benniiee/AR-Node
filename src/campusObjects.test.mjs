@@ -4,10 +4,12 @@ import {
     treeModel, trunkTopM, crownFootprint, bordersWithGates, snapGateToWall, objectShadowRings, objectDefaults, parkingLayout,
     toObjectFrame, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt, crownWidthTo,
     crownFromFrame, heightHandleAt, heightTo, parkingCarRotation,
+    walkableGates, searchableGates, gateDestination, gateDestinationId, parseGateDestination, gateTargets,
+    snapGateEnd, gateFromEnds, gateBarriers, gateEnds,
 } from './campusObjects.js';
 import { shadeMap } from './shadeRouting.js';
 import { computeRoute, segmentCrossesBorder } from './pathfinding.js';
-import { fromLocalMeters } from './geo.js';
+import { fromLocalMeters, toLocalMeters } from './geo.js';
 
 const O = { lat: 6.913, lng: 122.061 };
 const at = (e, n) => { const p = fromLocalMeters(O.lat, O.lng, e, n); return { lat: p.latitude, lng: p.longitude }; };
@@ -173,4 +175,89 @@ test('a tree trunk always reaches up into its crown, for every form', () => {
         const m = treeModel({ form, seed: 3, height_m: 8, width_m: 6 });
         assert.equal(trunkTopM(m), m.trunkH);
     }
+});
+
+test('routes use only gates for everyone that are open now', () => {
+    const objects = [
+        { id: 1, kind: 'gate', access: 'everyone' },
+        { id: 2, kind: 'gate', access: 'vehicles' },
+        { id: 3, kind: 'gate', access: 'staff' },
+        { id: 4, kind: 'gate' }, // no access set: everyone
+        { id: 5, kind: 'gate', access: 'everyone' },
+        { id: 6, kind: 'tree' },
+    ];
+    const closedFive = (g) => (g.id === 5 ? { open: false } : null);
+    assert.deepEqual(walkableGates(objects, closedFive).map((o) => o.id), [1, 4, 6]);
+});
+
+test('named gates for everyone or vehicles are destinations with their own id', () => {
+    const objects = [
+        { id: 1, kind: 'gate', name: 'Main Gate', latitude: O.lat, longitude: O.lng },
+        { id: 2, kind: 'gate', name: '  ', latitude: O.lat, longitude: O.lng },
+        { id: 3, kind: 'gate', name: 'Back Gate', access: 'staff', latitude: O.lat, longitude: O.lng },
+        { id: 4, kind: 'gate', name: 'Car Gate', access: 'vehicles', latitude: O.lat, longitude: O.lng },
+    ];
+    assert.deepEqual(searchableGates(objects).map((g) => g.id), [1, 4]);
+    const d = gateDestination(objects[0]);
+    assert.equal(d.id, gateDestinationId(1));
+    assert.equal(d.is_gate, true);
+    assert.equal(d.name, 'Main Gate');
+    assert.equal(parseGateDestination(d.id), 1);
+    assert.equal(parseGateDestination('b:1'), null);
+    assert.equal(parseGateDestination('12'), null);
+});
+
+test('a route to a gate ends at the ground-level walk nodes nearest it', () => {
+    const at = (e, n, extra = {}) => {
+        const q = fromLocalMeters(O.lat, O.lng, e, n);
+        return { latitude: q.latitude, longitude: q.longitude, ...extra };
+    };
+    const nodes = [
+        { id: 'far', ...at(80, 0) },
+        { id: 'inside', ...at(0, 6) },
+        { id: 'outside', ...at(0, -4) },
+        { id: 'upstairs', ...at(0, 1, { floor_level: 1 }) },
+    ];
+    assert.deepEqual(gateTargets({ latitude: O.lat, longitude: O.lng }, nodes), ['outside', 'inside']);
+});
+
+test('a gate can bridge the gap between two walls, pillar to pillar', () => {
+    // Two walls along the same line (east-west), with a 4 m gap between x = -2 and x = 2.
+    const pt = (e, n) => { const q = fromLocalMeters(O.lat, O.lng, e, n); return { lat: q.latitude, lng: q.longitude }; };
+    const west = { group_id: 1, coordinates: [pt(-30, 0), pt(-2, 0)] };
+    const east = { group_id: 2, coordinates: [pt(2, 0), pt(30, 0)] };
+    const walls = [west, east];
+
+    // A pillar dropped near a wall's loose end snaps onto that end.
+    const a = snapGateEnd(walls, pt(-2.8, 0.6).lat, pt(-2.8, 0.6).lng);
+    const b = snapGateEnd(walls, pt(2.9, -0.5).lat, pt(2.9, -0.5).lng);
+    assert.equal(a.snapped, 'end');
+    assert.equal(b.snapped, 'end');
+    const gate = { kind: 'gate', ...gateFromEnds(a, b) };
+    assert.ok(Math.abs(gate.width_m - 4) < 0.15, `opening ${gate.width_m} m`);
+    assert.ok(Math.abs(gate.rotation_deg - 90) < 1, `faces ${gate.rotation_deg}°`);
+    // Its pillars are where they were dropped.
+    const ends = gateEnds(gate);
+    assert.ok(Math.hypot(...toLocalMeters(ends[0].lat, ends[0].lng, a.lat, a.lng)) < 0.1);
+
+    // Open: the walls are not cut further, and the gap stays open.
+    const open = bordersWithGates(walls, [gate]);
+    const south = { latitude: pt(0, -5).lat, longitude: pt(0, -5).lng };
+    const north = { latitude: pt(0, 5).lat, longitude: pt(0, 5).lng };
+    assert.equal(segmentCrossesBorder(south, north, open), false);
+    // Closed: its barrier shuts the gap.
+    assert.equal(segmentCrossesBorder(south, north, [...walls, ...gateBarriers([gate])]), true);
+});
+
+test('a wall along an opening is cut only between the pillars', () => {
+    const pt = (e, n) => { const q = fromLocalMeters(O.lat, O.lng, e, n); return { lat: q.latitude, lng: q.longitude }; };
+    const wall = { group_id: 1, coordinates: [pt(-20, 0), pt(20, 0)] };
+    const gate = { kind: 'gate', ...gateFromEnds(pt(-3, 0), pt(3, 0)) };
+    const cut = bordersWithGates([wall], [gate]);
+    assert.equal(cut.length, 2);
+    const gapM = Math.hypot(...toLocalMeters(cut[1].coordinates[0].lat, cut[1].coordinates[0].lng, cut[0].coordinates[1].lat, cut[0].coordinates[1].lng));
+    assert.ok(Math.abs(gapM - 6) < 0.1, `gap ${gapM} m`);
+    // A parallel wall 5 m away is untouched.
+    const far = { group_id: 2, coordinates: [pt(-20, 5), pt(20, 5)] };
+    assert.equal(bordersWithGates([far], [gate]).length, 1);
 });

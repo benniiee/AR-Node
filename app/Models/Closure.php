@@ -28,6 +28,8 @@ class Closure extends Model
         'department_id',
         'building_id',
         'node_id',
+        // One gate (a campus object of kind gate): "Gate 2 closed today".
+        'campus_object_id',
         'starts_at',
         'ends_at',
         // created_by is set server-side.
@@ -57,7 +59,8 @@ class Closure extends Model
     /** True when it covers more than one department's places: only an admin posts these. */
     public function isSchoolLevel(): bool
     {
-        return $this->department_id === null && $this->building_id === null && $this->node_id === null;
+        return $this->department_id === null && $this->building_id === null && $this->node_id === null
+            && $this->campus_object_id === null;
     }
 
     public function department(): BelongsTo
@@ -73,6 +76,12 @@ class Closure extends Model
     public function node(): BelongsTo
     {
         return $this->belongsTo(Node::class);
+    }
+
+    /** The gate this announcement is for, if it is one gate's. */
+    public function campusObject(): BelongsTo
+    {
+        return $this->belongsTo(CampusObject::class);
     }
 
     public function creator(): BelongsTo

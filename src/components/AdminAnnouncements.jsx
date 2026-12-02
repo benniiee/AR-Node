@@ -71,7 +71,7 @@ export default function AdminAnnouncements({ currentUser, departments, buildings
     const SCOPES = isOfficeStaff
         ? [['place', 'One of your offices']]
         : isAdmin
-        ? [['whole', 'Whole school'], ['school', 'All school buildings (classes suspended)'], ['office', 'All office buildings'], ['department', 'One department or office'], ['building', 'One building'], ['place', 'One room or office']]
+        ? [['whole', 'Whole school'], ['school', 'All school buildings (classes suspended)'], ['office', 'All office buildings'], ['department', 'One department or office'], ['building', 'One building'], ['place', 'One room or office'], ['gate', 'One gate']]
         : [['department', `Our department${currentUser?.department?.name ? ` (${currentUser.department.name})` : ''}`], ['building', 'One of our buildings'], ['place', 'One room or office in them']];
 
     const [kind, setKind] = useState('closed');
@@ -80,14 +80,25 @@ export default function AdminAnnouncements({ currentUser, departments, buildings
     const [departmentId, setDepartmentId] = useState('');
     const [buildingId, setBuildingId] = useState('');
     const [nodeId, setNodeId] = useState('');
+    const [gateId, setGateId] = useState('');
+    // Gates (admins only): the campus's named gates, for "Gate 2 closed today".
+    const [gates, setGates] = useState([]);
+    useEffect(() => {
+        if (!isAdmin) return undefined;
+        let alive = true;
+        api.getCampusObjects()
+            .then((list) => { if (alive) setGates((list || []).filter((o) => o.kind === 'gate').sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [isAdmin]);
     const [from, setFrom] = useState(() => toLocalInput(new Date()));
     const [to, setTo] = useState(() => toLocalInput(todayAt(17)));
     const [reason, setReason] = useState('');
     const [saving, setSaving] = useState(false);
     const [heat, setHeat] = useState(null);
 
-    // A special opening is for one building or place.
-    const canOpen = scope === 'building' || scope === 'place';
+    // A special opening is for one building, place or gate.
+    const canOpen = scope === 'building' || scope === 'place' || scope === 'gate';
     useEffect(() => { if (!canOpen && kind === 'open') setKind('closed'); }, [canOpen, kind]);
 
     // Admins: when the heat index is dangerous now, offer to suspend classes (an official call: never automatic).
@@ -127,8 +138,9 @@ export default function AdminAnnouncements({ currentUser, departments, buildings
             department: { department_id: isAdmin ? Number(departmentId) || null : ownDept },
             building: { building_id: Number(buildingId) || null },
             place: { node_id: Number(nodeId) || null },
+            gate: { campus_object_id: Number(gateId) || null },
         }[scope];
-        if ((scope === 'department' && !target.department_id) || (scope === 'building' && !target.building_id) || (scope === 'place' && !target.node_id)) {
+        if ((scope === 'department' && !target.department_id) || (scope === 'building' && !target.building_id) || (scope === 'place' && !target.node_id) || (scope === 'gate' && !target.campus_object_id)) {
             fail('Choose which one.');
             return;
         }
@@ -160,6 +172,7 @@ export default function AdminAnnouncements({ currentUser, departments, buildings
 
     function scopeLabel(c) {
         const campusTag = c.campus ? `, Campus ${c.campus}` : '';
+        if (c.campus_object_id) return c.campus_object?.name || 'A gate';
         if (c.node_id) return c.node?.name || 'A room';
         if (c.building_id) return c.building?.short_name || c.building?.name || 'A building';
         if (c.department_id) return c.department?.name || 'A department';
@@ -245,6 +258,16 @@ export default function AdminAnnouncements({ currentUser, departments, buildings
                                             <option value="">Choose…</option>
                                             {places.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
                                         </select>
+                                    </div>
+                                )}
+                                {scope === 'gate' && (
+                                    <div className="ui-field">
+                                        <label className="ui-label" htmlFor="ann-gate">Gate</label>
+                                        <select id="ann-gate" className="ui-select" value={gateId} onChange={(e) => setGateId(e.target.value)}>
+                                            <option value="">Choose…</option>
+                                            {gates.map((g) => <option key={g.id} value={g.id}>{g.name || `Unnamed gate ${g.id}`}</option>)}
+                                        </select>
+                                        <span className="ui-hint">While it is closed, routes use another gate. Name gates on the Map tab (Campus, then Campus objects).</span>
                                     </div>
                                 )}
                                 {canOpen && (

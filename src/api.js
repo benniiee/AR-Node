@@ -47,7 +47,10 @@ async function request(path, options = {}) {
     try { data = await response.json(); } catch { /* empty or HTML body */ }
 
     if (!response.ok) {
-        throw new Error(errorMessage(response.status, data));
+        // The status rides along, so a caller can tell "already gone" (404) from a real failure.
+        const error = new Error(errorMessage(response.status, data));
+        error.status = response.status;
+        throw error;
     }
 
     return data;
@@ -61,7 +64,8 @@ async function request(path, options = {}) {
 function errorMessage(status, data) {
     const firstFieldError = data && data.errors && Object.values(data.errors).flat()[0];
     if (firstFieldError) return String(firstFieldError);
-    if (data && data.message && !/^server error$/i.test(data.message)) return data.message;
+    // Laravel's "No query results for model [App\Models\X] 4" is for developers, not for the banner.
+    if (data && data.message && !/^server error$/i.test(data.message) && !/^No query results/i.test(data.message)) return data.message;
     if (status === 403) return 'You do not have permission to do that.';
     if (status === 404) return 'That item no longer exists. Reload the data and try again.';
     if (status >= 500) return 'The server had a problem. Try again in a moment.';

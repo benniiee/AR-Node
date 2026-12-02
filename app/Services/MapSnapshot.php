@@ -178,6 +178,8 @@ class MapSnapshot
                     'height_m' => $b->height_m,
                     'status' => $b->status,
                     'construction_style' => $b->construction_style ?? 'crane',
+                    // Where its pallets of blocks stand (an admin's choice); null = beside the crane.
+                    'site_yard' => $b->site_yard,
                     'category' => $b->category,
                     'campus' => $b->campus,
                     'polygon' => $b->polygon,
@@ -232,6 +234,7 @@ class MapSnapshot
                 'department_id' => $c->department_id,
                 'building_id' => $c->building_id,
                 'node_id' => $c->node_id,
+                'campus_object_id' => $c->campus_object_id,
                 'starts_at' => $c->starts_at->toIso8601String(),
                 'ends_at' => $c->ends_at->toIso8601String(),
             ])->all(), 'campus_hours' => self::campusHours(),
@@ -248,6 +251,14 @@ class MapSnapshot
                     'form' => $o->form,
                     'seed' => $o->seed,
                     'parking_cars' => $o->parking_cars ?? [],
+                    // A gate's name (its map label and search entry), weekly hours, who it is for, and booth.
+                    'name' => $o->name,
+                    'opening_hours' => $o->opening_hours,
+                    'access' => $o->access,
+                    'guardhouse' => (bool) $o->guardhouse,
+                    // How it looks (plain, framed, arch) and the words on an arch's board.
+                    'style' => $o->style,
+                    'sign_text' => $o->sign_text,
                 ])->all()];
         });
     }

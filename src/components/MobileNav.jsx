@@ -26,10 +26,10 @@ import { headingFromOrientationEvent, headingAccuracyFromEvent, createCompassWat
 import { SmoothPoint, SmoothAngle, createPovIcon, paintPovRotation } from '../povMotion';
 import { collectFloors, floorAria, floorOf, floorTag } from '../floors';
 import { drawBuildings, drawBridges, drawPathways, drawShadows, bindLabelZoom, prepareCampusPanes, drawRouteFloors, floorLiftDeg, drawStairs25D, stairRouteLine, drawSkyTint, drawWalls25D, drawCampusObjects, drawRouteDirection, directionArrowIcon, paneLayerGroup } from '../campusLayers';
-import { bordersWithGates } from '../campusObjects';
+import { bordersWithGates, gateBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
 import { startBearing } from '../routeArrows';
 import { sunPosition, roofLiftM } from '../sunShadow';
-import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
+import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, gateStatus, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
 import { nodePlaceLabel, floorCountLabel, buildingAt, buildingFloors, pointInPolygon, bridgeDeckHeightM, groundPointUnderTap } from '../campusGeometry';
 import { LIST_CSS, bindScrollCue } from './ScrollWindow';
 import SatelliteControl, { SATELLITE_CSS } from './SatelliteControl';
@@ -428,13 +428,18 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     // and when it opens. From the clock, so the route appears the minute the place opens.
     const destClosed = useMemo(() => {
         if (!destId) return null;
+        const gateId = parseGateDestination(destId);
+        if (gateId !== null) {
+            const gate = objects.find((o) => o.kind === 'gate' && o.id === gateId);
+            return gate ? closedMessage(gateName(gate), gateStatus(gate, closures, sunDate)) : null;
+        }
         const buildingId = parseBuildingDestination(destId);
         const building = buildingId !== null ? buildingsById.get(buildingId) : null;
         const place = building || nodes.find((n) => String(n.id) === String(destId));
         if (!place) return null;
         const state = building ? buildingStatus(building, closures, sunDate) : placeStatusOf(place, buildingsById, closures, sunDate);
         return closedMessage(place.short_name || place.name, state);
-    }, [destId, nodes, buildingsById, sunDate, closures]);
+    }, [destId, nodes, objects, buildingsById, sunDate, closures]);
     // Loading, no route and the offline copy, as pill notices (one at a time,
     // most important first). Loading stays up while it lasts.
     useEffect(() => {
@@ -569,11 +574,26 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     // GPS snapping uses the same walkable network as routing: route nodes and the pathways' lines.
     const walkNodes = useMemo(() => [...nodes, ...pathwayWaypoints(pathways)], [nodes, pathways]);
     nodesRef.current = walkNodes;
-    // The walls with each gate's opening cut out: routing, GPS matching and the drawn walls use these.
+    // The walls with each gate's opening cut out: GPS matching and the drawn walls use these (a closed
+    // gate still stands in its opening, shut).
     const walls = useMemo(() => bordersWithGates(borders, objects), [borders, objects]);
+    // Each gate's state now (its hours and announcements), as a key that only changes when one opens or
+    // closes, so the minute clock does not re-route or redraw for nothing.
+    const gateStateKey = useMemo(() => objects.filter((o) => o.kind === 'gate').map((g) => {
+        const st = gateStatus(g, closures, sunDate);
+        return `${g.id}:${st ? `${st.open ? 1 : 0}:${st.label}` : '-'}`;
+    }).join('|'), [objects, closures, sunDate]);
+    // Routes pass only gates a walker may use now: for everyone, and open. The others are shut: a line
+    // across each one's opening, so a gate bridging two walls closes their gap too.
+    const routeWalls = useMemo(() => {
+        const walkable = walkableGates(objects, (g) => gateStatus(g, closures, new Date()));
+        const shut = objects.filter((o) => o.kind === 'gate' && !walkable.includes(o));
+        return [...bordersWithGates(borders, walkable), ...gateBarriers(shut)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [borders, objects, gateStateKey]);
     // A new object whenever any part of the map a route depends on changes (routeService.shouldReroute).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const routeMapKey = useMemo(() => ({}), [nodes, walls, links, buildings, bridges, pathways, objects]);
+    const routeMapKey = useMemo(() => ({}), [nodes, routeWalls, links, buildings, bridges, pathways, objects]);
     bordersRef.current = walls;
 
     // The map is locked to the campus box and must never leave it — least of
@@ -1147,7 +1167,11 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         }
         // Trees, benches, sheds and gates, standing up like the buildings, with their shadows.
         if (objectLayerRef.current) {
-            drawCampusObjects(objectLayerRef.current, objects, { extrude: true, sun: sunForWalls, buildings, frontLayer: objectFrontLayerRef.current });
+            drawCampusObjects(objectLayerRef.current, objects, {
+                extrude: true, sun: sunForWalls, buildings, frontLayer: objectFrontLayerRef.current,
+                // Gates: shut when closed, with a name chip ("Main Gate · Open").
+                gateStatusOf: (g) => gateStatus(g, closuresRef.current, new Date()), labels: true,
+            });
         }
         drawBuildings(buildingLayerRef.current, buildings, { popup, theme: GPS_FLAVOR, extrude: true, sun: sunForWalls, skipIds: routeBuildingIds });
         // After the buildings, raised like them (2.5D): the deck crosses over the road between them.
@@ -1161,7 +1185,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         map.on('popupopen', onOpen);
         return () => { map.off('popupopen', onOpen); unbind(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [buildings, bridges, pathways, nodes, links, walls, objects, sunWallsKey, routeBuildingKey]);
+    }, [buildings, bridges, pathways, nodes, links, walls, objects, sunWallsKey, routeBuildingKey, gateStateKey]);
 
     // Render node markers — destinations only, and only for the selected
     // floor. Intermediate route nodes stay hidden on the 2D screen; the path
@@ -1301,7 +1325,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         // Rain changes the COST of exposed edges (and closes them entirely while it is actually falling),
         // so a flip in the weather state must route again; so must the floor you are on, closures and the map.
         const service = routeServiceRef.current;
-        service.setMap({ nodes, walls, links, buildings, bridges, pathways, objects });
+        service.setMap({ nodes, walls: routeWalls, links, buildings, bridges, pathways, objects });
         const ask = {
             key: JSON.stringify([destId, activeFloor, weather.rain_multiplier, weather.raining_now, heatClosed, closedKey, routeShade?.at ?? null, routeShade?.penalty ?? null]),
             mapKey: routeMapKey, lat: effectiveUser.latitude, lng: effectiveUser.longitude,
@@ -1313,6 +1337,8 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
             lat: effectiveUser.latitude, lng: effectiveUser.longitude, destId,
             // A whole building: the shortest way to one of its doors (or its ground floor when it has none yet).
             buildingId: parseBuildingDestination(destId),
+            // A gate: the nearest way to it, either side of the wall.
+            gateId: parseGateDestination(destId),
             // The floor the student is on is where the route starts; other floors only through staircases.
             userFloor: activeFloor,
             rainMultiplier: rainMultiplierOf(weather),
@@ -1480,7 +1506,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         // `weather.rain_multiplier` / `weather.raining_now` rather than the
         // whole object: a poll rebuilds it every 5 minutes, and the route
         // only cares about the two values that change routing.
-    }, [destId, effectiveUser, nodes, walls, links, activeFloor, weather.rain_multiplier, weather.raining_now, heatClosed, buildings, buildingsById, bridges, pathways, objects, routeMapKey, routeShade, closedKey, destClosed, loading]);
+    }, [destId, effectiveUser, nodes, routeWalls, links, activeFloor, weather.rain_multiplier, weather.raining_now, heatClosed, buildings, buildingsById, bridges, pathways, objects, routeMapKey, routeShade, closedKey, destClosed, loading]);
 
     // A destination on another floor is a normal case now (the route climbs
     // the linked stairs), so it is only dropped when the node itself is gone.
@@ -1489,13 +1515,16 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         if (nodes.some((n) => String(n.id) === String(destId))) return;
         const destBuilding = parseBuildingDestination(destId);
         if (destBuilding !== null && buildingsById.has(destBuilding)) return;
+        // A gate destination stays while the gate is still on the map.
+        const destGate = parseGateDestination(destId);
+        if (destGate !== null && objects.some((o) => o.kind === 'gate' && o.id === destGate)) return;
         setDestId('');
         prevDestRef.current = null;
         setRoute(null);
         setNoRoute(null);
         routeLayerRef.current?.clearLayers();
         setRouteHeading(null);
-    }, [destId, nodes, showAR, loading, buildingsById]);
+    }, [destId, nodes, objects, showAR, loading, buildingsById]);
 
     // While the 3D view is open, keep feeding it the live route: the route
     // recomputes on every GPS fix, and the 3D view must never show a stale
@@ -1719,7 +1748,9 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     // to go while a route is live, otherwise the next thing to do.
     const destName = destId
         ? (nodes.find((n) => String(n.id) === String(destId))?.name
-            || buildingsById.get(parseBuildingDestination(destId))?.name || null)
+            || buildingsById.get(parseBuildingDestination(destId))?.name
+            || (parseGateDestination(destId) !== null ? gateName(objects.find((o) => o.id === parseGateDestination(destId))) : null)
+            || null)
         : null;
     // kind picks the icon and colour of the footer's status tile.
     const status = loading
@@ -1750,11 +1781,14 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         () => [
             ...routableBuildings(buildings).map(buildingDestination)
                 .sort((x, y) => String(x.name).localeCompare(String(y.name))),
+            // Named gates: where people arrive, leave or meet someone.
+            ...searchableGates(objects).map(gateDestination)
+                .sort((x, y) => String(x.name).localeCompare(String(y.name))),
             ...nodes
                 .filter((n) => n.type === 'location')
                 .sort((x, y) => String(x.name || '').localeCompare(String(y.name || ''))),
         ],
-        [nodes, buildings],
+        [nodes, buildings, objects],
     );
     /** The building label shown under a place: its map label, else its name; '' outside buildings. */
     const buildingLabelOf = (d) => {
@@ -2600,13 +2634,16 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                             {group.items.map((d) => {
                             const isSelected = String(d.id) === String(destId);
                             // A building: "Building, 3 floors"; a room: its building.
+                            const gate = d.is_gate ? objects.find((o) => o.id === d.gate_id) : null;
                             const buildingLabel = d.is_building
                                 ? `Building${buildingsById.get(d.building_id) ? `, ${floorCountLabel(buildingsById.get(d.building_id))}` : ''}`
-                                : buildingLabelOf(d);
-                            // Opening hours, when the place (or its building) has them: open now, or when it opens.
+                                : d.is_gate ? (gate?.access === 'vehicles' ? 'Vehicle gate' : 'Gate')
+                                    : buildingLabelOf(d);
+                            // Opening hours, when the place (or its building, or the gate) has them: open now, or when it opens.
                             const hours = d.is_building
                                 ? buildingStatus(buildingsById.get(d.building_id), closures, sunDate)
-                                : placeStatusOf(d, buildingsById, closures, sunDate);
+                                : gate ? gateStatus(gate, closures, sunDate)
+                                    : placeStatusOf(d, buildingsById, closures, sunDate);
                             return (
                                 <button
                                     key={d.id}
@@ -2911,7 +2948,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                         key={arKey} nodes={nodes} borders={walls} objects={objects} route={arRoute} userLocation={userLocation}
                         floor={activeFloor} floors={floors} onFloorChange={setFloor} onExit={exit3D} onWalkedPosition={handleWalkedPosition}
                         buildings={buildings} pathways={pathways} bridges={bridges}
-                        destPlace={selectedDest ? nodePlaceLabel(selectedDest, buildingsById) : ''}
+                        destPlace={selectedDest ? (selectedDest.is_gate ? selectedDest.name : nodePlaceLabel(selectedDest, buildingsById)) : ''}
                         links={links}
                         satellite={satellite}
                         look={personLook}

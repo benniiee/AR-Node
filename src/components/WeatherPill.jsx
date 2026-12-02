@@ -76,7 +76,7 @@ const WEATHER_PILL_CSS = `
     .wx-pill[aria-expanded="true"] .wx-pill-chevron { transform: rotate(180deg); }
     .wx-panel {
         position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
-        width: min(360px, calc(100vw - 24px)); padding: 12px 14px; border-radius: ${PANEL_RADIUS}px;
+        width: min(360px, calc(100vw - 24px)); padding: 16px; border-radius: ${PANEL_RADIUS}px;
         border: 1px solid ${C.hairline}; background: ${C.glass}; box-shadow: ${ELEVATION.overlay};
         -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
         animation: wxPanelIn var(--dur-base, 200ms) var(--ease-out, ease) both;

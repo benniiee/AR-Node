@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActionBar, Sheet, Segmented } from './MapControls';
-import { OBJECT_KINDS, TREE_FORMS, PARKING_CAR_TYPES, kindLabel, newSeed, parkingCarLabel, parkingLayout } from '../campusObjects';
+import { OBJECT_KINDS, TREE_FORMS, PARKING_CAR_TYPES, GATE_ACCESS, GATE_STYLES, kindLabel, newSeed, parkingCarLabel, parkingLayout } from '../campusObjects';
+import HoursEditor from './HoursEditor';
 import { ObjectPreview3D } from './Lazy3D';
 
 /** A number field in metres (or degrees), clamped on blur by the server's limits. */
@@ -66,7 +67,7 @@ export default function ObjectPalette({
         <Sheet
             title={kindLabel(kind)}
             subtitle={note || (kind === 'gate'
-                ? 'Drag the green handle, or tap the map, to move it. Save keeps the new spot.'
+                ? 'Drag a pillar to where the opening starts or ends: it snaps onto a wall, or onto the end of one, so a gate can join two walls. The round handle moves the whole gate. Save keeps it.'
                 : kind === 'tree'
                     ? 'On the map: drag the middle to move it, a corner or edge to widen the crown, the round arrow to turn it, the up-down handle for its height. Save keeps it.'
                 : kind === 'parking'
@@ -155,10 +156,58 @@ export default function ObjectPalette({
             )}
             {kind === 'gate' && (
                 <>
+                    {/* A gate is a campus entrance: named, searchable, with hours that close it to routing. */}
+                    <div className="ui-field">
+                        <label className="ui-label" htmlFor="obj-name">Name</label>
+                        <input
+                            id="obj-name" className="ui-input" maxLength={80} placeholder="e.g. Main Gate"
+                            value={selected.name || ''} onChange={(e) => onChange({ name: e.target.value })}
+                        />
+                        <span className="ui-hint">Shown on the map and in search. Leave empty for an unnamed opening.</span>
+                    </div>
+                    <div className="ui-field">
+                        <span className="ui-label">Style</span>
+                        <Segmented
+                            label="Gate style"
+                            value={selected.style || 'plain'}
+                            onChange={(v) => onChange({ style: v })}
+                            options={GATE_STYLES.map((st) => ({ value: st.value, label: st.label }))}
+                        />
+                        <span className="ui-hint">{GATE_STYLES.find((st) => st.value === (selected.style || 'plain'))?.hint}</span>
+                    </div>
+                    {selected.style === 'arch' && (
+                        <div className="ui-field">
+                            <label className="ui-label" htmlFor="obj-sign">Words on the sign</label>
+                            <input
+                                id="obj-sign" className="ui-input" maxLength={60} placeholder="e.g. WESTERN MINDANAO STATE UNIVERSITY"
+                                value={selected.sign_text || ''} onChange={(e) => onChange({ sign_text: e.target.value })}
+                            />
+                            <span className="ui-hint">Leave empty to show the gate's name.</span>
+                        </div>
+                    )}
+                    <div className="ui-field">
+                        <label className="ui-label" htmlFor="obj-access">Who it is for</label>
+                        <select id="obj-access" className="ui-input" value={selected.access || 'everyone'} onChange={(e) => onChange({ access: e.target.value })}>
+                            {GATE_ACCESS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+                        </select>
+                        <span className="ui-hint">Routes on foot use only gates for everyone.</span>
+                    </div>
+                    <div className="ui-field">
+                        <span className="ui-label">Opening hours</span>
+                        <HoursEditor
+                            idPrefix="gate-hours" value={selected.opening_hours ?? null}
+                            onChange={(h) => onChange({ opening_hours: h })}
+                            offHint="Leave off if the gate never closes. Outside its hours, routes use another gate."
+                        />
+                    </div>
+                    <label className="ui-check" style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}>
+                        <input type="checkbox" checked={Boolean(selected.guardhouse)} onChange={(e) => onChange({ guardhouse: e.target.checked })} />
+                        <span>Guard house beside it</span>
+                    </label>
                     <NumberField id="obj-w" label="Opening width" value={selected.width_m} onChange={set('width_m')} />
                     <NumberField id="obj-h" label="Pillar height" value={selected.height_m} onChange={set('height_m')} />
                     <NumberField id="obj-r" label="Facing (along the wall)" value={selected.rotation_deg} onChange={set('rotation_deg')} step={5} min={0} max={360} unit="°" />
-                    <p className="ui-hint" style={{ margin: 0 }}>Routes pass through the wall here. Moving it snaps it onto the nearest wall.</p>
+                    <p className="ui-hint" style={{ margin: 0 }}>Routes pass through the wall here while it is open. Moving it snaps it onto the nearest wall. Turn it 180° to put the guard house on the other side.</p>
                 </>
             )}
         </Sheet>

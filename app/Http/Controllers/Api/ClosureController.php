@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Building;
+use App\Models\CampusObject;
 use App\Models\Closure;
 use App\Models\Department;
 use App\Models\User;
@@ -25,6 +26,7 @@ class ClosureController extends Controller
         'building.department:id,name',
         'node:id,name,department_id,building_id,manager_id',
         'node.building:id,department_id',
+        'campusObject:id,name,kind',
         'creator:id,name',
     ];
 
@@ -53,17 +55,22 @@ class ClosureController extends Controller
             'department_id' => ['sometimes', 'nullable', 'integer', 'exists:departments,id'],
             'building_id' => ['sometimes', 'nullable', 'integer', 'exists:buildings,id'],
             'node_id' => ['sometimes', 'nullable', 'integer', 'exists:nodes,id'],
+            // A gate only: trees, benches and parking lots have no hours to close.
+            'campus_object_id' => ['sometimes', 'nullable', 'integer', Rule::exists(CampusObject::class, 'id')->where('kind', 'gate')],
             'starts_at' => ['required', 'date'],
             'ends_at' => ['required', 'date', 'after:starts_at', 'after:now'],
         ]);
         $closure = new Closure($validated);
 
-        $targets = array_filter([$closure->department_id, $closure->building_id, $closure->node_id], fn ($v) => $v !== null);
+        $targets = array_filter([$closure->department_id, $closure->building_id, $closure->node_id, $closure->campus_object_id], fn ($v) => $v !== null);
         if (count($targets) > 1) {
-            throw ValidationException::withMessages(['scope' => ['Choose one department, building or place (or none, for a wider announcement).']]);
+            throw ValidationException::withMessages(['scope' => ['Choose one department, building, place or gate (or none, for a wider announcement).']]);
         }
-        if ($closure->kind === 'open' && $closure->building_id === null && $closure->node_id === null) {
-            throw ValidationException::withMessages(['scope' => ['A special opening is for one building or place.']]);
+        if ($closure->campus_object_id !== null && ($closure->campus !== null || $closure->building_category !== null)) {
+            throw ValidationException::withMessages(['scope' => ['A gate announcement is for that gate only.']]);
+        }
+        if ($closure->kind === 'open' && $closure->building_id === null && $closure->node_id === null && $closure->campus_object_id === null) {
+            throw ValidationException::withMessages(['scope' => ['A special opening is for one building, place or gate.']]);
         }
         $this->authorizeScope($user, $closure);
 
@@ -91,6 +98,8 @@ class ClosureController extends Controller
         if ($user->isAdmin()) {
             return;
         }
+        // Gates are campus-wide (admins place them), so only an admin closes one.
+        abort_if($closure->campus_object_id !== null, 403, 'Only an admin can close a gate.');
         if ($user->isOfficeStaff()) {
             abort_unless($this->ownOffice($user, $closure), 403, 'You can only close the offices assigned to you.');
 

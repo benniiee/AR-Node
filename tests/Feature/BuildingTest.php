@@ -286,4 +286,22 @@ class BuildingTest extends TestCase
             ->assertJsonMissingPath('buildings.0.created_by')
             ->assertJsonMissingPath('buildings.0.osm_ref');
     }
+
+    public function test_an_admin_places_a_building_sites_materials_and_staff_cannot_move_them(): void
+    {
+        $department = Department::factory()->create();
+        $site = Building::factory()->create(['status' => 'under_construction', 'department_id' => $department->id]);
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $this->putJson("/api/buildings/{$site->id}", ['site_yard' => ['lat' => 6.9131, 'lng' => 122.0627]])
+            ->assertOk()
+            ->assertJsonPath('site_yard.lat', 6.9131);
+        $this->assertSame(122.0627, $this->getJson('/api/map-data')->json('buildings.0.site_yard.lng'));
+
+        // Back to automatic.
+        $this->putJson("/api/buildings/{$site->id}", ['site_yard' => null])->assertOk()->assertJsonPath('site_yard', null);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'faculty', 'department_id' => $department->id, 'is_head' => true]));
+        $this->putJson("/api/buildings/{$site->id}", ['site_yard' => ['lat' => 6.9, 'lng' => 122.0]])->assertForbidden();
+    }
 }

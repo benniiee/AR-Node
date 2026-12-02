@@ -115,4 +115,74 @@ class CampusObjectTest extends TestCase
             ->assertJsonPath('objects.0.seed', 99);
         $this->assertSame(['tree', 'gate'], array_column(MapSnapshot::visitorPayload()['objects'], 'kind'));
     }
+
+    public function test_a_gate_has_a_name_hours_access_and_a_guard_house_that_reach_the_public_map(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $hours = ['mon' => [['06:00', '21:00']], 'sat' => [['07:00', '12:00']]];
+
+        $id = $this->postJson('/api/campus-objects', [
+            'kind' => 'gate', 'name' => '  Main Gate ', 'latitude' => 6.91, 'longitude' => 122.07,
+            'opening_hours' => $hours, 'access' => 'everyone', 'guardhouse' => true,
+        ])->assertCreated()
+            ->assertJsonPath('name', 'Main Gate')
+            ->assertJsonPath('guardhouse', true)
+            ->assertJsonPath('opening_hours.mon.0', ['06:00', '21:00'])
+            // Days left out are closed all day.
+            ->assertJsonPath('opening_hours.sun', [])
+            ->json('id');
+
+        $gate = collect(MapSnapshot::visitorPayload()['objects'])->firstWhere('id', $id);
+        $this->assertSame('Main Gate', $gate['name']);
+        $this->assertSame('everyone', $gate['access']);
+        $this->assertTrue($gate['guardhouse']);
+
+        $this->putJson("/api/campus-objects/{$id}", ['access' => 'gatekeepers'])
+            ->assertUnprocessable()->assertJsonValidationErrors('access');
+        $this->putJson("/api/campus-objects/{$id}", ['opening_hours' => ['mon' => [['21:00', '06:00']]]])
+            ->assertUnprocessable();
+    }
+
+    public function test_a_gate_has_a_style_and_an_arch_has_sign_text(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $id = $this->postJson('/api/campus-objects', [
+            'kind' => 'gate', 'latitude' => 6.91, 'longitude' => 122.07,
+            'style' => 'arch', 'sign_text' => ' WESTERN MINDANAO STATE UNIVERSITY ',
+        ])->assertCreated()
+            ->assertJsonPath('style', 'arch')
+            ->assertJsonPath('sign_text', 'WESTERN MINDANAO STATE UNIVERSITY')
+            ->json('id');
+
+        $gate = collect(MapSnapshot::visitorPayload()['objects'])->firstWhere('id', $id);
+        $this->assertSame('arch', $gate['style']);
+
+        $this->putJson("/api/campus-objects/{$id}", ['style' => 'castle'])
+            ->assertUnprocessable()->assertJsonValidationErrors('style');
+        $this->postJson('/api/campus-objects', ['kind' => 'shed', 'latitude' => 6.91, 'longitude' => 122.07, 'style' => 'arch', 'sign_text' => 'x'])
+            ->assertCreated()->assertJsonPath('style', null)->assertJsonPath('sign_text', null);
+    }
+
+    public function test_only_a_gate_keeps_gate_details(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $this->postJson('/api/campus-objects', [
+            'kind' => 'bench', 'name' => 'Bench', 'latitude' => 6.91, 'longitude' => 122.07,
+            'access' => 'staff', 'guardhouse' => true, 'opening_hours' => ['mon' => [['08:00', '17:00']]],
+        ])->assertCreated()
+            ->assertJsonPath('name', null)
+            ->assertJsonPath('access', null)
+            ->assertJsonPath('guardhouse', false)
+            ->assertJsonPath('opening_hours', null);
+    }
+
+    public function test_staff_cannot_name_or_change_a_gate(): void
+    {
+        $gate = CampusObject::factory()->create(['kind' => 'gate']);
+        Sanctum::actingAs(User::factory()->create(['role' => 'faculty']));
+
+        $this->putJson("/api/campus-objects/{$gate->id}", ['name' => 'My Gate'])->assertForbidden();
+    }
 }

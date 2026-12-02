@@ -13,7 +13,7 @@ import { C, TYPE, PANEL_RADIUS, RADIUS, MAP_ZOOM_CSS, ELEVATION, PILL, TAP } fro
 import { usePresence, useHold, Collapse } from '../motion';
 import { IDLE, TOOL_ADD, TOOL_MOVE, TOOL_PIN, TOOL_WALLS, TOOL_BUILDING, TOOL_PATHWAY, TOOL_BRIDGE, TOOL_AREA, TOOL_AREAS, TOOL_OBJECTS, resolveTool, resolveMode, surfaceFor } from '../toolState';
 import ObjectPalette from './ObjectPalette';
-import { bordersWithGates, objectDefaults, snapGateToWall, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
+import { bordersWithGates, objectDefaults, snapGateToWall, snapGateEnd, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
 import CampusEditor, { CAMPUS_EDITOR_CSS } from './CampusEditor';
 import CampusAreaEditor from './CampusAreaEditor';
 import QrSheet from './QrSheet';
@@ -32,7 +32,7 @@ import {
 import { floorOf, floorTag, floorAria } from '../floors';
 import { computeRoute } from '../pathfinding';
 import HoursEditor, { hoursProblem } from './HoursEditor';
-import { summarizeHours, closedBuildingIds } from '../openingHours';
+import { summarizeHours, closedBuildingIds, gateStatus } from '../openingHours';
 import { toLocalMeters, fromLocalMeters } from '../geo';
 import { planFromLink, fitYaw, footprint, centreline, stairRise, normalizeFlights, meanAngle, shapeLabel } from '../stairGeometry';
 import { createDestinationPinIcon } from '../mapIcons';
@@ -1066,6 +1066,9 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         drawCampusObjects(objectLayerRef.current, shownObjects, {
             extrude: isStudentView, sun: isStudentView ? sunForWalls : null, buildings,
             frontLayer: objectFrontLayerRef.current,
+            // Named gates carry a chip; in Student view the gate also shows open or shut, as students see it.
+            labels: true,
+            gateStatusOf: isStudentView ? (g) => gateStatus(g, closures, new Date()) : null,
             onParkingStall: tool === TOOL_OBJECTS && objectDraft?.kind === 'parking' && parkingCarType
                 ? (o, latlng) => {
                     if (String(o.id) !== String(objectDraft.id)) return false;
@@ -1106,9 +1109,11 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             } : null,
             // Resize and rotate on the map (corner, edge and rotate handles; a tree's crown handle).
             onTransform: tool === TOOL_OBJECTS ? (patch) => setObjectDraft((d) => (d ? { ...d, ...patch } : d)) : null,
+            // A gate's pillars snap onto a wall, or a wall's loose end, when dragged.
+            snapGateEnd: (lat, lng) => snapGateEnd(borders, lat, lng),
         });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shownObjects, isStudentView, sunWallsKey, buildings, tool, objectDraft?.id, objectDraft?.parking_cars, parkingCarType, borders]);
+    }, [shownObjects, isStudentView, sunWallsKey, buildings, tool, objectDraft?.id, objectDraft?.parking_cars, parkingCarType, borders, closures]);
 
     // Where an object of `kind` goes when put at lat/lng: a gate snaps onto the nearest wall (null, with a
     // note, when no wall is near); everything else stays where it was put.
@@ -1174,22 +1179,34 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         setPlacedIds([]);
         mapInstance.current?.closePopup();
         setTool(TOOL_OBJECTS);
+        // A fresh list: an object removed elsewhere (another admin, a reseed) must not stay selectable here.
+        api.getCampusObjects().then(setCampusObjects).catch(() => {});
     };
-    // Remove placed objects (ids) from the map and the database.
+    // Remove placed objects (ids) from the map and the database. One that is already gone (404: removed
+    // elsewhere, or a second tap on Undo) counts as removed.
     const unplace = async (ids) => {
-        for (const id of ids) await api.deleteCampusObject(id);
+        for (const id of ids) {
+            try {
+                await api.deleteCampusObject(id);
+            } catch (err) {
+                if (err?.status !== 404) throw err;
+            }
+        }
         setCampusObjects((list) => list.filter((o) => !ids.includes(o.id)));
         setPlacedIds((list) => list.filter((id) => !ids.includes(id)));
         setObjectDraft((d) => (d && ids.includes(d.id) ? null : d));
     };
+    // One Undo at a time: a quick second tap waits for the first instead of removing the same object twice.
+    const undoBusyRef = useRef(false);
     const undoPlaced = async () => {
         const last = placedIds[placedIds.length - 1];
-        if (last === undefined) return;
+        if (last === undefined || undoBusyRef.current) return;
+        undoBusyRef.current = true;
         const kind = campusObjects.find((o) => o.id === last)?.kind;
         try {
             await unplace([last]);
             setObjectNote(`Removed the ${objectKindLabel(kind).toLowerCase()} you placed last.`);
-        } catch (err) { onError(err.message); }
+        } catch (err) { onError(err.message); } finally { undoBusyRef.current = false; }
     };
     const cancelPlaced = async () => {
         if (placedIds.length && !(await confirmAction({
@@ -1214,7 +1231,14 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             setObjectDraft(null);
             setObjectNote('Saved.');
         } catch (err) {
-            onError(err.message);
+            if (err?.status === 404) {
+                // Removed elsewhere while it was open here: drop it, and say so plainly.
+                setCampusObjects((list) => list.filter((o) => o.id !== objectDraft.id));
+                setObjectDraft(null);
+                setObjectNote('That object was already removed, so there was nothing to save.');
+            } else {
+                onError(err.message);
+            }
         } finally {
             setObjectSaving(false);
         }

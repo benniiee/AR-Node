@@ -284,7 +284,10 @@ export const INTERACTION_CSS = `
     /* Segmented toggles: one thumb slides to the chosen option. Set
        --seg-i (chosen index) and --seg-n (option count) on the container. */
     .seg {
-        position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+        /* minmax(0, 1fr), not 1fr: every option gets exactly the same width. A bare 1fr let a longer
+           label ("Parking") widen its own column, while the thumb below assumes equal columns, so the
+           green thumb slid off its option and out of the track. */
+        position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
         gap: 3px; padding: 3px; border-radius: ${PILL}px; isolation: isolate;
         /* A track, not a card: the quiet liquid face and a recessed edge, so a segmented control that
            also carries a panel class does not lose its surface to the shorthand above it. */
@@ -301,8 +304,9 @@ export const INTERACTION_CSS = `
         box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 1px 0 rgba(0,0,0,0.45);
     }
     .seg > button {
-        position: relative; min-height: 44px; padding: 0 14px; border: 0; border-radius: ${PILL - 3}px; background: transparent;
+        position: relative; min-width: 0; min-height: 44px; padding: 0 8px; border: 0; border-radius: ${PILL - 3}px; background: transparent;
         color: ${C.muted}; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+        overflow: hidden; text-overflow: ellipsis; text-align: center;
         transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
         -webkit-tap-highlight-color: transparent;
     }

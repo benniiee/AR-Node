@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     campusClock, formatTime, hoursOf, openState, summarizeHours, closedBuildingIds, weeklyHours,
-    placeStatus, buildingTarget, placeTarget, covers, buildingStatus, placeStatusOf, nextOpening, announcements, formatWhen, closedMessage,
+    placeStatus, buildingTarget, placeTarget, covers, buildingStatus, placeStatusOf, nextOpening, announcements, formatWhen, closedMessage, gateStatus,
 } from './openingHours.js';
 
 // Campus time is UTC+8: 2026-11-23 is a Monday.
@@ -209,4 +209,28 @@ test('the campus is closed outside its daily hours (9 pm to 6 am), in campus tim
     // A phone set to another time zone still uses campus time (21:30 in Manila = 13:30 UTC).
     assert.ok(campusClosed(hours, new Date('2026-11-23T13:30:00Z')));
     assert.equal(campusClosed(null, at('2026-11-23T23:00:00')), null, 'no hours: always open');
+});
+
+test('a gate follows its own hours and its own announcements only', () => {
+    // Monday 2026-11-23, 22:00 campus time (14:00 UTC).
+    const night = new Date('2026-11-23T14:00:00Z');
+    const day = new Date('2026-11-23T02:00:00Z'); // 10:00 campus time
+    const gate = { id: 7, kind: 'gate', opening_hours: weeklyHours(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], '06:00', '21:00') };
+    assert.equal(gateStatus(gate, [], night).open, false);
+    assert.equal(gateStatus(gate, [], day).open, true);
+    // No hours: always open (no status at all).
+    assert.equal(gateStatus({ id: 8, kind: 'gate' }, [], day), null);
+
+    const span = { starts_at: '2026-11-23T00:00:00Z', ends_at: '2026-11-24T00:00:00Z' };
+    const thisGate = { id: 1, kind: 'closed', reason: 'Repairs', campus_object_id: 7, ...span };
+    const otherGate = { id: 2, kind: 'closed', reason: 'x', campus_object_id: 9, ...span };
+    const wholeSchool = { id: 3, kind: 'closed', reason: 'Typhoon', ...span };
+    assert.equal(gateStatus(gate, [thisGate], day).open, false);
+    assert.match(gateStatus(gate, [thisGate], day).label, /Repairs/);
+    assert.equal(gateStatus(gate, [otherGate], day).open, true);
+    // A school closure shuts buildings, not the way in and out.
+    assert.equal(gateStatus(gate, [wholeSchool], day).open, true);
+    // ... and a gate's closure never closes a building, nor shows as a school-wide banner.
+    assert.equal(covers(thisGate, buildingTarget({ id: 7, campus: 'A' })), false);
+    assert.deepEqual(announcements([thisGate], day), []);
 });

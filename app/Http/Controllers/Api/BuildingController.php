@@ -94,6 +94,9 @@ class BuildingController extends Controller
         if (! $user->isAdmin() && $request->has('construction_style') && $request->input('construction_style') !== $building->construction_style) {
             abort(403, 'Only an admin can change the construction style.');
         }
+        if (! $user->isAdmin() && $request->has('site_yard') && $request->input('site_yard') != $building->site_yard) {
+            abort(403, 'Only an admin can move where a building site keeps its materials.');
+        }
         // How it looks (Building Studio) is the department's, like its doors; an admin only for a building with none.
         if ($user->isAdmin() && $request->has('appearance') && $building->department_id !== null) {
             abort(403, 'How a building looks is decided by the department or office that runs it.');
@@ -234,6 +237,9 @@ class BuildingController extends Controller
         if (array_key_exists('opening_hours', $validated)) {
             $validated['opening_hours'] = OpeningHours::normalize($validated['opening_hours']);
         }
+        if (! empty($validated['site_yard'])) {
+            $validated['site_yard'] = ['lat' => (float) $validated['site_yard']['lat'], 'lng' => (float) $validated['site_yard']['lng']];
+        }
 
         return $validated;
     }
@@ -252,6 +258,9 @@ class BuildingController extends Controller
             'height_m' => 'sometimes|nullable|numeric|min:'.Building::MIN_HEIGHT_M.'|max:'.Building::MAX_HEIGHT_M,
             'status' => ['sometimes', Rule::in(Building::STATUSES)],
             'construction_style' => ['sometimes', Rule::in(Building::CONSTRUCTION_STYLES)],
+            'site_yard' => 'sometimes|nullable|array',
+            'site_yard.lat' => 'required_with:site_yard|numeric|between:-90,90',
+            'site_yard.lng' => 'required_with:site_yard|numeric|between:-180,180',
             'category' => ['sometimes', Rule::in(Building::CATEGORIES)],
             'campus' => 'sometimes|in:A,B',
             'polygon' => "{$required}|array|min:3|max:500",

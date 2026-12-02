@@ -155,6 +155,9 @@ export function placeTarget(n, buildingsById) {
 /** Does closure `c` cover `t` (from buildingTarget / placeTarget)? */
 export function covers(c, t) {
     if (!c || !t) return false;
+    // A gate's announcement covers that gate only, and a gate only its own: a whole-school closure
+    // shuts buildings, not the way in and out of the campus.
+    if (c.campus_object_id != null || t.gateId != null) return c.campus_object_id != null && c.campus_object_id === t.gateId;
     if (c.node_id != null && c.node_id !== t.nodeId) return false;
     if (c.building_id != null && c.building_id !== t.buildingId) return false;
     if (c.department_id != null && !t.departmentIds.includes(c.department_id)) return false;
@@ -209,6 +212,11 @@ export function buildingStatus(b, closures, date = new Date()) {
     return placeStatus(b?.opening_hours, closures, buildingTarget(b), date);
 }
 
+/** A gate's status: its own hours and its own announcements. Null when it has neither (always open). */
+export function gateStatus(g, closures, date = new Date()) {
+    return placeStatus(g?.opening_hours, closures, { gateId: g?.id ?? null }, date);
+}
+
 /** A place's status (its own hours or its building's, and what covers it or its building). */
 export function placeStatusOf(n, buildingsById, closures, date = new Date()) {
     return placeStatus(hoursOf(n, buildingsById), closures, placeTarget(n, buildingsById), date);
@@ -221,7 +229,7 @@ export function placeStatusOf(n, buildingsById, closures, date = new Date()) {
  */
 export function announcements(closures, date = new Date()) {
     return (closures || [])
-        .filter((c) => c.kind !== 'open' && activeAt(c, date) && c.department_id == null && c.building_id == null && c.node_id == null)
+        .filter((c) => c.kind !== 'open' && activeAt(c, date) && c.department_id == null && c.building_id == null && c.node_id == null && c.campus_object_id == null)
         .map((c) => {
             const who = c.building_category === 'school' ? 'All school buildings' : c.building_category === 'office' ? 'All office buildings' : 'Whole school';
             const where = c.campus ? `${who === 'Whole school' ? 'Campus' : `${who}, Campus`} ${c.campus}` : who;

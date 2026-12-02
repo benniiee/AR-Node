@@ -207,5 +207,6 @@ test('a wall is behind a building when the building stands south of it (the view
     assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [hall], 0, 14), false, 'a taller tree remains above the building');
     assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [hall], 0, 6), true, 'a shorter tree stays behind the building');
     assert.equal(wallBehindBuilding(ll(30, -20), ll(30, 20), [hall]), false, 'beside it');
+    assert.equal(wallBehindBuilding(ll(2, 0), ll(12, 0), [{ ...hall, polygon: [ll(0, -40), ll(20, -40), ll(20, 40), ll(0, 40)] }]), true, 'inside a deep building, far from its south side');
     assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [{ ...hall, status: 'planned' }]), false, 'a planned building is not drawn');
 });

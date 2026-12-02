@@ -2805,7 +2805,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                         footer={<button type="button" className="ui-btn ui-btn-primary" onClick={() => setRouteModelOpen(false)}>Done</button>}
                     >
                         <React.Suspense fallback={<div role="status" style={{ ...LOADING_3D, height: 'min(64vh, 600px)' }}>Loading the 3D route...</div>}>
-                            <RouteModel3D route={route} buildings={buildings} bridges={bridges} objects={objects} nodes={nodes} links={links} height="min(64vh, 600px)" look={personLook} />
+                            <RouteModel3D route={route} buildings={buildings} bridges={bridges} objects={objects} nodes={nodes} links={links} borders={walls} height="min(64vh, 600px)" look={personLook} />
                         </React.Suspense>
                     </StairModal>
                 )}

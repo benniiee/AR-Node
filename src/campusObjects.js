@@ -38,7 +38,11 @@ export const GATE_STYLES = [
     { value: 'plain', label: 'Plain', hint: 'Stone pillars and a dark steel sliding gate.' },
     { value: 'framed', label: 'Framed', hint: 'White pillars with a beam across the top, a red gate with diagonal bars, and a pedestrian side gate.' },
     { value: 'arch', label: 'Arch with sign', hint: 'Tall posts holding a signboard over the gate, a red tube-steel gate.' },
+    { value: 'twin', label: 'Twin', hint: 'Two walk-in entrances under one rusty roof, one for male and one for female students, split by a guard room.' },
 ];
+
+/** A known gate style, else plain. */
+export const gateStyle = (g) => (GATE_STYLES.some((st) => st.value === g?.style) ? g.style : 'plain');
 
 /** A gate's name for labels and lists: its own, else "Gate". */
 export const gateName = (g) => String(g?.name || '').trim() || 'Gate';

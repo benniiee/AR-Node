@@ -1527,10 +1527,11 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         { label: 'Remove', call: ['__deleteBorderGroup', group.group_id], kind: 'danger' },
                     ] : [],
                 });
-                // Fat invisible hit line: a 4px wall is untappable on phones. It opens the
-                // wall's card (Edit / Remove). In the Walls tool with an empty draft, a tap on
-                // one of its NODES still starts a new wall joined there (the old behaviour);
-                // bubblingMouseEvents off so the tap never also adds a draft point.
+                // Fat invisible hit line: a 4px wall is untappable on phones. In the Walls tool a tap
+                // opens the wall for editing straight away (drag its nodes, extend it), or, while
+                // drawing, joins the draft to it (at its node, or anywhere along it). Elsewhere it
+                // opens the wall's card (Edit / Remove). bubblingMouseEvents off: the map's own tap
+                // handler never also adds a point.
                 // Not while placing trees, benches, sheds and gates: a tap on a wall there puts a gate in it.
                 if (tool !== TOOL_OBJECTS) L.polyline(latlngs, {
                     weight: 26,
@@ -1539,13 +1540,20 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                     className: 'wall-hit',
                     bubblingMouseEvents: false,
                 }).on('click', (ev) => {
-                    if (isDrawingBorder) {
-                        const node = findWallSnap(ev.latlng, -1);
-                        if (node) {
-                            setDrawingBorderPoints([{ lat: node.lat, lng: node.lng }]);
-                            showToast('Connected to wall node');
-                            return;
-                        }
+                    if (isDrawingBorder && drawingBorderPoints.length === 0 && editingWallId === null && canEditWall(group)) {
+                        window.__editWall?.(group.group_id);
+                        showToast(`Editing wall ${group.group_id}: drag a node to move it, tap the map to extend it`);
+                        return;
+                    }
+                    if (isDrawingBorder && drawingBorderPoints.length > 0) {
+                        if (Date.now() - vertexDragAtRef.current < 350) return;
+                        const hit = findWallSnap(ev.latlng, -1);
+                        const pt = hit ? { lat: hit.lat, lng: hit.lng } : { lat: ev.latlng.lat, lng: ev.latlng.lng };
+                        const last = drawingBorderPoints[drawingBorderPoints.length - 1];
+                        if (last.lat === pt.lat && last.lng === pt.lng) return;
+                        setDrawingBorderPoints([...drawingBorderPoints, pt]);
+                        showToast('Connected to the wall');
+                        return;
                     }
                     L.popup().setLatLng(ev.latlng).setContent(popupHtml).openOn(mapInstance.current);
                 }).addTo(borderLayerRef.current);
@@ -2675,6 +2683,21 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             }
         }
         drawingBorderPoints.forEach((q, i) => { if (i !== skipIdx) consider(q.lat, q.lng); });
+        if (best || !showBorders) return best;
+        // No node near: the nearest point along another wall, so walls can meet mid-wall too.
+        for (const g of borders) {
+            if (g.group_id === editingWallId) continue;
+            const pts = (g.coordinates || []).map((c) => map.latLngToContainerPoint([c.lat, c.lng]));
+            for (let i = 1; i < pts.length; i += 1) {
+                const q = L.LineUtil.closestPointOnSegment(here, pts[i - 1], pts[i]);
+                const d = here.distanceTo(q);
+                if (d <= bestD) {
+                    bestD = d;
+                    const ll = map.containerPointToLatLng(q);
+                    best = { lat: ll.lat, lng: ll.lng };
+                }
+            }
+        }
         return best;
     };
 
@@ -3628,12 +3651,12 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                                     </div>
                                     <div className="mt-bar-hint" role="status">
                                         {drawingBorderPoints.length === 0
-                                            ? 'Tap the map to start a new wall, or tap an existing wall to edit or remove it.'
+                                            ? 'Tap a wall to move or reshape it, or tap the map to start a new one.'
                                             : drawingBorderPoints.length === 1
                                                 ? 'Tap to add the next node. It connects to the one before it.'
                                                 : draftClosed
                                                     ? 'Box closed. Save to keep it, or Cancel to discard.'
-                                                    : 'Keep tapping to extend. Drag a node onto another wall node to connect them.'}
+                                                    : 'Keep tapping to extend. Drag a node to move it; drop it on another wall to connect them.'}
                                     </div>
                                 </div>
                             </div>
@@ -3643,6 +3666,14 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                                 <button className="ui-btn ui-btn-secondary" onClick={requestDiscardWall}>
                                     {confirmDiscard ? 'Discard?' : 'Cancel'}
                                 </button>
+                                {editingWallId !== null && (
+                                    <button
+                                        className="ui-btn ui-btn-danger"
+                                        onClick={async () => { if (await window.__deleteBorderGroup?.(editingWallId)) { setEditingWallId(null); setDrawingBorderPoints([]); } }}
+                                    >
+                                        Remove
+                                    </button>
+                                )}
                                 {editingWallId !== null && (
                                     <button
                                         className="ui-btn ui-btn-danger"

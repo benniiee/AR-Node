@@ -48,7 +48,7 @@ const shortestTurn = (from, to) => {
 };
 
 export default function FollowView3D({
-    route, buildings, links, pathways, bridges = [], objects = [], nodes = [], getPose, routeKey, floor = 0,
+    route, buildings, links, pathways, bridges = [], objects = [], nodes = [], borders = [], getPose, routeKey, floor = 0,
     testWalk = false, onTestMove = null, joyBottom = 120,
     // The signed-in student's gender: their figure wears the school uniform (person). Visitors: plain.
     look = null,
@@ -416,7 +416,7 @@ export default function FollowView3D({
         if (!s) return;
         disposeTree(s.world);
         s.world.clear();
-        const built = buildScene(s.world, { route, buildings, links, pathways, bridges, objects, nodes, follow: true });
+        const built = buildScene(s.world, { route, buildings, links, pathways, bridges, objects, nodes, borders, follow: true });
         s.redrawRoute = built.redrawRoute || null;
         builtRouteKeyRef.current = routeKey;
         // Solid things cast and catch shadows; the ground and see-through walls only catch them.

@@ -4395,7 +4395,7 @@ export default function ARView({
             {followMain && started && (
                 <div style={{ position: 'absolute', inset: 0, zIndex: 2 }}>
                     <FollowView3D
-                        route={route} buildings={buildings} links={links} pathways={pathways} bridges={bridges} objects={objects} nodes={nodes}
+                        route={route} buildings={buildings} links={links} pathways={pathways} bridges={bridges} objects={objects} nodes={nodes} borders={borders}
                         getPose={getFollowPose}
                         look={look}
                         floor={floor}

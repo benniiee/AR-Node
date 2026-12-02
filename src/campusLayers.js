@@ -26,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
+    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, gateStyle, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -2098,6 +2098,8 @@ export function pathWeightPx(map, widthM, minPx = 0) {
 
 /** How tall a campus wall or fence is drawn in 2.5D, metres. */
 export const WALL_HEIGHT_M = 2.2;
+/** Walls are judged in front of or behind buildings in pieces of at most this length. */
+const WALL_PIECE_M = 2;
 
 /**
  * The drawn walls (borders: [{ coordinates: [{lat, lng}] }]) in 2.5D, as the student sees the
@@ -2114,7 +2116,15 @@ export function drawWalls25D(layer, borders, { theme = 'light', sun = null, buil
     const segs = [];
     for (const g of borders || []) {
         const pts = (g?.coordinates || []).filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lng));
-        for (let i = 1; i < pts.length; i += 1) segs.push([pts[i - 1], pts[i]]);
+        for (let i = 1; i < pts.length; i += 1) {
+            // Short pieces, each in front of or behind the buildings on its own: a long stretch judged by its
+            // middle alone was drawn over a building that hides only part of it.
+            const [a, c] = [pts[i - 1], pts[i]];
+            const lenM = Math.hypot((+c.lat - +a.lat) * 111320, (+c.lng - +a.lng) * 111320 * Math.cos((+a.lat * Math.PI) / 180));
+            const n = Math.max(1, Math.ceil(lenM / WALL_PIECE_M));
+            const at = (t) => ({ lat: +a.lat + (+c.lat - +a.lat) * t, lng: +a.lng + (+c.lng - +a.lng) * t });
+            for (let k = 0; k < n; k += 1) segs.push([at(k / n), at((k + 1) / n)]);
+        }
     }
     segs.sort(([a1, b1], [a2, b2]) => Math.max(+a2.lat, +b2.lat) - Math.max(+a1.lat, +b1.lat));
     for (const [a, b] of segs) {
@@ -2128,10 +2138,11 @@ export function drawWalls25D(layer, borders, { theme = 'light', sun = null, buil
         const fill = mixHex(tone.shade, tone.lit, wallLight(normalDeg, sun));
         const up = (p) => [+p.lat + lift, +p.lng];
         const into = frontLayer && !wallBehindBuilding(a, b, buildings) ? frontLayer : layer;
+        // No outline on the face: it would draw a seam at every piece's join.
         L.polygon([[+a.lat, +a.lng], [+b.lat, +b.lng], up(b), up(a)], {
-            stroke: true, color: mixHex(fill, '#000000', 0.35), weight: 0.6, opacity: 0.8,
-            fillColor: fill, fillOpacity: 0.95, interactive: false,
+            stroke: false, fillColor: fill, fillOpacity: 1, interactive: false,
         }).addTo(into);
+        L.polyline([[+a.lat, +a.lng], [+b.lat, +b.lng]], { color: mixHex(fill, '#000000', 0.35), weight: 0.6, opacity: 0.8, interactive: false }).addTo(into);
         // Its top: a darker edge (a wall running north-south shows mostly as this line).
         L.polyline([up(a), up(b)], { color: mixHex(fill, '#000000', 0.45), weight: 2.5, opacity: 0.95, lineCap: 'round', interactive: false }).addTo(into);
     }
@@ -2181,13 +2192,15 @@ export function drawPathways(layer, pathways, { popup = null, skipId = null, the
 const TREE_GREENS = ['#3f7d3a', '#467f36', '#3b7442', '#4d8a3c', '#38703a'];
 const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d', shedRoof: '#8d9f96', shedEdge: '#5e6e66', post: '#5b5f63', gate: '#e6dabd', gateEdge: '#8a8170' };
 
-// A gate, as a campus entrance, in one of three styles (campusObjects.GATE_STYLES):
+// A gate, as a campus entrance, in one of four styles (campusObjects.GATE_STYLES):
 //   plain   two capped stone pillars and a dark steel sliding gate;
 //   framed  white square pillars joined by a beam across the top, a red steel gate with diagonal bars,
 //           and a post splitting off a pedestrian side gate (when the opening is wide enough);
-//   arch    tall posts holding a signboard over the opening (its own text), a red tube-steel gate.
-// Every style: a light threshold on the ground, the gate across the opening when closed and slid back
-// along the wall when open, and an optional guard house beside it.
+//   arch    tall posts holding a signboard over the opening (its own text), a red tube-steel gate;
+//   twin    two walk-in entrances (male, female) under one rusty hip roof, split by a guard room,
+//           each with red barred swing gates.
+// Every style: a light threshold on the ground, the gate across the opening when closed (nothing when
+// open), and an optional guard house beside it.
 const GATE_TONES = {
     pillarLit: '#ece6d8', pillarShade: '#9b9485', cap: '#f6f1e6', edge: '#6f6a5f',
     whiteLit: '#f8f8f5', whiteShade: '#b9b9b2',
@@ -2198,7 +2211,7 @@ const GATE_TONES = {
 };
 
 function drawGate25D(into, o, liftM, hit, outline, { sun = null, closed = false, selectable = false } = {}) {
-    const style = o.style === 'framed' || o.style === 'arch' ? o.style : 'plain';
+    const style = gateStyle(o);
     const lat0 = +o.latitude;
     const lng0 = +o.longitude;
     const rot = ((Number(o.rotation_deg) || 0) * Math.PI) / 180;
@@ -2297,13 +2310,8 @@ function drawGate25D(into, o, liftM, hit, outline, { sun = null, closed = false,
     // Framed: a post splits off a pedestrian gate at one end of a wide opening.
     const postU = style === 'framed' && W >= 3.6 ? half - 1.3 : null;
     const mainTo = postU !== null ? postU - 0.2 : half - 0.35;
-    const mainLen = mainTo - (-half + 0.35);
-    if (closed) {
-        panel(-half + 0.35, mainTo, style === 'framed');
-    } else {
-        // Slid back along the wall, past the far pillar from the pedestrian gate.
-        panel(-half - 0.35 - mainLen, -half - 0.35, style === 'framed');
-    }
+    // Open, the gate is out of sight (no leaf slid back along the wall). Twin: its own gates, below.
+    if (closed && style !== 'twin') panel(-half + 0.35, mainTo, style === 'framed');
     if (postU !== null) {
         if (closed) panel(postU + 0.2, half - 0.35, true);
         else {
@@ -2316,8 +2324,81 @@ function drawGate25D(into, o, liftM, hit, outline, { sun = null, closed = false,
         }
     }
 
+    // Twin: two walk-in entrances, male (u < 0) and female (u > 0), either side of a guard room, under one
+    // rusty corrugated hip roof. Returns the height for the name chip.
+    function drawTwinEntrance() {
+        const E = Math.max(H, 2.4) + 0.3;
+        const room = 0.7;
+        const U = half + 0.5;
+        const V = 1.9;
+        const r = Math.max(0, U - V);
+        const ridgeH = E + 1.1;
+        // End walls and the guard room, its grille door and window on the faces in view.
+        for (const u of [-half, half]) {
+            block(box(u, 0, 0.14, 1.3), 0, E, GATE_TONES.pillarLit, GATE_TONES.pillarShade, GATE_TONES.pillarLit, GATE_TONES.edge);
+        }
+        block(box(0, 0, room, 1.3), 0, E, GATE_TONES.pillarLit, GATE_TONES.pillarShade, GATE_TONES.pillarLit, GATE_TONES.edge, true);
+        // The gates: barred panels across each opening when closed; swung in, two leaves each, when open.
+        const openings = [[-half + 0.14, -room], [room, half - 0.14]];
+        for (const [u0, u1] of openings) {
+            if (closed) { panel(u0, u1, false); continue; }
+            const leaf = (u1 - u0) / 2;
+            for (const [hingeU, sign] of [[u0, 1], [u1, -1]]) {
+                const hinge = P(hingeU, 0);
+                const tip = P(hingeU + sign * 0.15, leaf);
+                L.polygon([up(hinge, 0.08), up(tip, 0.08), up(tip, leafH), up(hinge, leafH)], {
+                    color: GATE_TONES.red, weight: 1.2, fillColor: GATE_TONES.redFill, fillOpacity: 0.22, interactive: false,
+                }).addTo(into);
+            }
+        }
+        // The hip roof: four faces, the ones facing away (north, as the map is seen) first.
+        const A = [-U, -V]; const B = [U, -V]; const C = [U, V]; const D = [-U, V];
+        const R1 = [-r, 0]; const R2 = [r, 0];
+        const faces = [
+            { eave: [A, B], ridge: [R2, R1], out: [0, -1] },
+            { eave: [C, D], ridge: [R1, R2], out: [0, 1] },
+            { eave: [D, A], ridge: [R1], out: [-1, 0] },
+            { eave: [B, C], ridge: [R2], out: [1, 0] },
+        ].map((f) => {
+            const o0 = P(0, 0);
+            const o1 = P(f.out[0], f.out[1]);
+            const normalDeg = (Math.atan2((o1.lng - o0.lng) * Math.cos(lat0 * Math.PI / 180), o1.lat - o0.lat) * 180 / Math.PI + 360) % 360;
+            return { ...f, normalDeg, north: o1.lat - o0.lat };
+        }).sort((f1, f2) => f2.north - f1.north);
+        for (const f of faces) {
+            const ring = [...f.eave.map(([u, v]) => up(P(u, v), E)), ...f.ridge.map(([u, v]) => up(P(u, v), ridgeH))];
+            const fill = mixHex(GATE_TONES.rustEdge, GATE_TONES.rustRoof, 0.35 + 0.65 * wallLight(f.normalDeg, sun));
+            hit(L.polygon(ring, { color: outline?.color || GATE_TONES.rustEdge, weight: outline?.weight || 0.8, fillColor: fill, fillOpacity: 1, interactive: selectable }).addTo(into));
+            // Corrugations running down the long faces, eave to ridge.
+            if (f.ridge.length === 2) {
+                const v = f.eave[0][1];
+                for (let u = -U + 0.4; u < U - 0.2; u += 0.4) {
+                    L.polyline([up(P(u, v), E), up(P(Math.max(-r, Math.min(r, u)), 0), ridgeH)], {
+                        color: GATE_TONES.rustEdge, weight: 0.7, opacity: 0.55, interactive: false,
+                    }).addTo(into);
+                }
+            }
+        }
+        // MALE and FEMALE boards over the two entrances, on the roof's front edge.
+        let angle = (Math.atan2(-Math.cos(rot), Math.sin(rot)) * 180) / Math.PI;
+        if (angle > 90) angle -= 180;
+        if (angle <= -90) angle += 180;
+        const front = P(0, -V).lat < lat0 ? -V : V;
+        for (const [u0, u1, word] of [[...openings[0], 'Male'], [...openings[1], 'Female']]) {
+            const mid = (u0 + u1) / 2;
+            block(box(mid, front, Math.min(0.8, (u1 - u0) / 2 - 0.1), 0.05), E - 0.45, E - 0.05, GATE_TONES.board, GATE_TONES.boardShade, GATE_TONES.board, GATE_TONES.boardShade);
+            L.marker(up(P(mid, front), E - 0.25), {
+                icon: L.divIcon({ className: '', html: `<div class="gate-sign" style="--sign-angle:${angle.toFixed(1)}deg">${word}</div>`, iconSize: [0, 0] }),
+                interactive: false, keyboard: false,
+            }).addTo(into);
+        }
+        return ridgeH + 1.5;
+    }
+
     let top = H + 1;
-    if (style === 'plain') {
+    if (style === 'twin') {
+        top = drawTwinEntrance();
+    } else if (style === 'plain') {
         for (const u of [-half, half]) {
             block(box(u, 0, 0.35, 0.35), 0, H, GATE_TONES.pillarLit, GATE_TONES.pillarShade, GATE_TONES.pillarLit, GATE_TONES.edge);
             hit(block(box(u, 0, 0.45, 0.45), H, H + 0.18, GATE_TONES.cap, GATE_TONES.pillarShade, GATE_TONES.cap, GATE_TONES.edge, false, true));

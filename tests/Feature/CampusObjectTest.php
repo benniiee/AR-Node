@@ -158,6 +158,7 @@ class CampusObjectTest extends TestCase
         $gate = collect(MapSnapshot::visitorPayload()['objects'])->firstWhere('id', $id);
         $this->assertSame('arch', $gate['style']);
 
+        $this->putJson("/api/campus-objects/{$id}", ['style' => 'twin'])->assertOk()->assertJsonPath('style', 'twin');
         $this->putJson("/api/campus-objects/{$id}", ['style' => 'castle'])
             ->assertUnprocessable()->assertJsonValidationErrors('style');
         $this->postJson('/api/campus-objects', ['kind' => 'shed', 'latitude' => 6.91, 'longitude' => 122.07, 'style' => 'arch', 'sign_text' => 'x'])

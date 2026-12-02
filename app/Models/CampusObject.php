@@ -43,7 +43,7 @@ class CampusObject extends Model
     public const GATE_ACCESS = ['everyone', 'vehicles', 'staff'];
 
     /** How a gate looks (src/campusObjects.js GATE_STYLES); null means plain. */
-    public const GATE_STYLES = ['plain', 'framed', 'arch'];
+    public const GATE_STYLES = ['plain', 'framed', 'arch', 'twin'];
 
     protected $fillable = ['kind', 'name', 'latitude', 'longitude', 'rotation_deg', 'height_m', 'width_m', 'length_m', 'form', 'seed', 'parking_cars', 'opening_hours', 'access', 'guardhouse', 'style', 'sign_text'];
 

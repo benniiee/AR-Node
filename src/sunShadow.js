@@ -402,12 +402,18 @@ export function wallBehindBuilding(a, b, buildings, reachM = 0, objectHeightM = 
         if (objectHeightM !== null && Number(objectHeightM) > buildingHeightM(bd)) {
             return false;
         }
-        // Where the line running south from the wall's middle crosses the outline, near enough.
-        return ring.some((p, i) => {
+        // Where the line running south from the wall's middle crosses the outline: near enough, or an odd
+        // number of times (the middle is inside the building, under its roof, however deep it is).
+        let crossings = 0;
+        let near = false;
+        ring.forEach((p, i) => {
             const q = ring[(i + 1) % ring.length];
-            if ((+p.lng > lng) === (+q.lng > lng)) return false;
+            if ((+p.lng > lng) === (+q.lng > lng)) return;
             const crossLat = +p.lat + ((lng - +p.lng) / (+q.lng - +p.lng)) * (+q.lat - +p.lat);
-            return crossLat < lat && (lat - crossLat) * 111320 <= coverM;
+            if (crossLat >= lat) return;
+            crossings += 1;
+            if ((lat - crossLat) * 111320 <= coverM) near = true;
         });
+        return near || crossings % 2 === 1;
     });
 }

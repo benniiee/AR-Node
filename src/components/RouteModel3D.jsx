@@ -9,7 +9,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
-import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation } from '../campusObjects';
+import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle } from '../campusObjects';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
@@ -28,6 +28,8 @@ import { walkAlong, WALK_STEP_M, CARRY_STEP_M } from '../workerGait';
 
 // Navigation blue (uiTokens C.route), with white chevrons riding on it towards the destination.
 export const ROUTE = 0x1f6feb;
+// A campus wall's height (campusLayers WALL_HEIGHT_M; not imported, so the 3D chunk stays free of Leaflet).
+const WALL_H = 2.2;
 const ROUTE_CHEVRON = 0xffffff;
 /** One chevron every this many metres along the 3D route. */
 const CHEVRON_EVERY_M = 6;
@@ -1681,7 +1683,7 @@ function screenLabel(text, opts = {}, size = 0.05) {
  * origin: {lat, lng} to centre the scene on when there is no route (the campus object preview).
  * look: the signed-in student's gender, for the uniform on the figure at the start (person).
  */
-export function buildScene(group, { route, buildings, links, pathways = [], bridges = [], objects = [], nodes = [], follow = false, origin = null, look = null, studio = null }) {
+export function buildScene(group, { route, buildings, links, pathways = [], bridges = [], objects = [], nodes = [], borders = [], follow = false, origin = null, look = null, studio = null }) {
     group.userData.cranes = [];
     const path = route?.path || [];
     const byId = new Map((buildings || []).map((b) => [b.id, b]));
@@ -2121,15 +2123,15 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const shedMat = new THREE.MeshStandardMaterial({ color: 0x8d9f96, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide });
         const postMat3 = new THREE.MeshStandardMaterial({ color: 0x5b5f63, roughness: 0.7 });
         const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe6dabd, roughness: 0.95 });
-        // A gate's caps, its steel sliding gate, and a guard house (as on the 2.5D map).
+        // A gate's caps and guard house (as on the 2.5D map).
         const capMat = new THREE.MeshStandardMaterial({ color: 0xf6f1e6, roughness: 0.9 });
-        const gateSteel = new THREE.MeshStandardMaterial({ color: 0x2f3136, roughness: 0.45, metalness: 0.6 });
         const boothMat = new THREE.MeshStandardMaterial({ color: 0xe8ebef, roughness: 0.85 });
         const boothRoofMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.7 });
-        const gateRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
         const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8f8f5, roughness: 0.9 });
         const boardMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 });
         const rustRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2 });
+        const twinRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide, flatShading: true });
+        const gateRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
         // An arch's signboard: its words painted on both faces (a canvas texture), the rim plain.
         const signMaterial = (text) => {
             const canvas = document.createElement('canvas');
@@ -2275,7 +2277,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 box(0.45, 0.06, (Number(o.length_m) || 4) * 0.7, woodMat, cx, 0.45, cz, rotY);
             } else if (o.kind === 'gate') {
                 // u: metres along the wall; v: across it (the same frame and styles as the 2.5D gate).
-                const style = o.style === 'framed' || o.style === 'arch' ? o.style : 'plain';
+                const style = gateStyle(o);
                 const rot = ((Number(o.rotation_deg) || 0) * Math.PI) / 180;
                 const at = (u, v) => {
                     const q = fromLocalMeters(+o.latitude, +o.longitude, Math.sin(rot) * u + Math.cos(rot) * v, Math.cos(rot) * u - Math.sin(rot) * v);
@@ -2284,7 +2286,6 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 const W = Math.max(1, Number(o.width_m) || 4);
                 const H = Math.max(1.2, Number(o.height_m) || 2.6);
                 const half = W / 2;
-                const steel = style === 'plain' ? gateSteel : gateRed;
                 if (style === 'plain') {
                     for (const u of [-half, half]) {
                         const c = at(u, 0);
@@ -2300,6 +2301,50 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                     }
                     const mid = at(0, 0);
                     box(0.4, 0.35, W + 0.6, whiteMat, mid.x, PH + 0.175, mid.z, rotY);
+                } else if (style === 'twin') {
+                    // Two walk-in entrances (male, female) split by a guard room, under one rusty hip roof,
+                    // their red barred gates swung in. Box sizes: across the wall, height, along it.
+                    const E = Math.max(H, 2.4) + 0.3;
+                    const room = 0.7;
+                    const U = half + 0.5;
+                    const V = 1.9;
+                    const r = Math.max(0, U - V);
+                    for (const u of [-half, half]) {
+                        const c = at(u, 0);
+                        box(2.6, E, 0.28, pillarMat, c.x, E / 2, c.z, rotY);
+                    }
+                    const mid = at(0, 0);
+                    box(2.6, E, room * 2, pillarMat, mid.x, E / 2, mid.z, rotY);
+                    for (const v of [-1.32, 1.32]) {
+                        const c = at(0, v);
+                        box(0.06, 2.1, 0.9, gateRedMat, c.x, 1.05, c.z, rotY);
+                    }
+                    const openings = [[-half + 0.14, -room, 'Male'], [room, half - 0.14, 'Female']];
+                    for (const [u0, u1, word] of openings) {
+                        const leaf = (u1 - u0) / 2;
+                        for (const [hingeU, sign] of [[u0, 1], [u1, -1]]) {
+                            const rail = at(hingeU + sign * 0.1, leaf / 2);
+                            for (const y of [0.12, 1.9]) box(leaf, 0.06, 0.05, gateRedMat, rail.x, y, rail.z, rotY);
+                            for (let v = 0.05; v <= leaf; v += 0.14) {
+                                const c = at(hingeU + sign * 0.1, v);
+                                box(0.035, 1.8, 0.035, gateRedMat, c.x, 1.0, c.z, rotY);
+                            }
+                        }
+                        const c = at((u0 + u1) / 2, -V + 0.2);
+                        box(0.08, 0.36, Math.min(1.6, u1 - u0 - 0.2), signMaterial(word), c.x, E - 0.25, c.z, rotY);
+                    }
+                    // The hip roof: eave rectangle, ridge along the wall (local x across it, z along it).
+                    const q = [[-V, -U], [-V, U], [V, U], [V, -U]].map(([x, z]) => [x, 0, z]);
+                    const r1 = [0, 1.1, -r];
+                    const r2 = [0, 1.1, r];
+                    const tris = [q[0], q[1], r2, q[0], r2, r1, q[2], q[3], r1, q[2], r1, r2, q[3], q[0], r1, q[1], q[2], r2];
+                    const geo = new THREE.BufferGeometry();
+                    geo.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
+                    geo.computeVertexNormals();
+                    const roof = new THREE.Mesh(geo, twinRoofMat);
+                    roof.position.set(mid.x, E, mid.z);
+                    roof.rotation.y = rotY;
+                    group.add(roof);
                 } else {
                     const AH = Math.max(H + 2.2, 4.8);
                     for (const u of [-half, half]) {
@@ -2311,22 +2356,32 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                     const board = box(0.24, 1.1, W + 0.8, text ? signMaterial(text) : boardMat, mid.x, AH - 0.55, mid.z, rotY);
                     board.userData.gateSign = true;
                 }
-                // The sliding gate, slid back along the wall (open): two rails and upright bars.
-                const leafH = Math.min(H - 0.3, style === 'framed' ? 2.2 : 2);
-                const from = half + 0.35;
-                const to = half - 0.35 + W;
-                const mid = at((from + to) / 2, 0);
-                for (const y of [0.15, leafH]) box(0.06, 0.08, to - from, steel, mid.x, y, mid.z, rotY);
-                if (style !== 'plain') box(0.05, 0.4, to - from, steel, mid.x, 0.3, mid.z, rotY);
-                const bars = Math.max(3, Math.round((to - from) / 0.28));
-                for (let i = 0; i <= bars; i += 1) {
-                    const c = at(from + ((to - from) * i) / bars, 0);
-                    box(0.04, leafH - 0.15, 0.04, steel, c.x, (leafH + 0.15) / 2, c.z, rotY);
-                }
                 if (o.guardhouse) {
                     const c = at(half + 1.6, 2.1);
                     box(2.2, 2.6, 2.4, boothMat, c.x, 1.3, c.z, rotY);
                     box(2.7, 0.2, 2.9, style === 'arch' ? rustRoofMat : boothRoofMat, c.x, 2.7, c.z, rotY);
+                }
+            }
+        }
+    }
+
+    // The campus walls, as on the 2D map (gate openings already cut out): plastered block walls with a cap.
+    if (borders?.length) {
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0xd9d5ce, roughness: 0.95 });
+        const capMat = new THREE.MeshStandardMaterial({ color: 0xbfbab1, roughness: 0.9 });
+        for (const g of borders) {
+            const pts = (g?.coordinates || []).filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lng)).map((p) => xz(p.lat, p.lng));
+            for (let i = 1; i < pts.length; i += 1) {
+                const [a, b] = [pts[i - 1], pts[i]];
+                const len = Math.hypot(b.x - a.x, b.z - a.z);
+                if (len < 0.05) continue;
+                const yaw = -Math.atan2(b.z - a.z, b.x - a.x);
+                for (const [mat, w, h, y] of [[wallMat, 0.22, WALL_H, WALL_H / 2], [capMat, 0.32, 0.1, WALL_H + 0.05]]) {
+                    // A little longer than the stretch, so the corners close.
+                    const m = new THREE.Mesh(new THREE.BoxGeometry(len + w, h, w), mat);
+                    m.position.set((a.x + b.x) / 2, y, (a.z + b.z) / 2);
+                    m.rotation.y = yaw;
+                    group.add(m);
                 }
             }
         }
@@ -2641,7 +2696,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
     return { target: new THREE.Vector3(0, 3, 0), radius, xz, toLatLng, routePts: pts, stops, redrawRoute };
 }
 
-export default function RouteModel3D({ route, buildings, links, bridges = [], objects = [], nodes = [], height = 420, look = null }) {
+export default function RouteModel3D({ route, buildings, links, bridges = [], objects = [], nodes = [], borders = [], height = 420, look = null }) {
     const hostRef = useRef(null);
     const stateRef = useRef(null);
 
@@ -2686,7 +2741,7 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
             keys: new Set(), joy: { x: 0, y: 0 }, last: 0, home: new THREE.Vector3(),
         };
         stateRef.current = s;
-        const built = buildScene(group, { route, buildings, links, bridges, objects, nodes, look });
+        const built = buildScene(group, { route, buildings, links, bridges, objects, nodes, borders, look });
         group.traverse((object) => {
             if (!object.isMesh) return;
             object.receiveShadow = true;

@@ -28,9 +28,9 @@ test('a pathway becomes route points every few metres, corners and ends included
 
 test('a route follows a pathway with no route nodes of its own', () => {
     // A walkway around a wall: the only way from the start to the office. The wall is a closed (thin)
-    // loop reaching up to the walkway, so there is no end to turn round and no gap above it to cut
-    // across: only the walkway goes round it.
-    const wall = [{ group_id: 1, coordinates: [ll(20, -20), ll(20, 24), ll(20.5, 24), ll(20.5, -20), ll(20, -20)] }];
+    // loop reaching up to the walkway, so there is no gap above it to cut across, and so far south that
+    // going round its far end (its corners are turning points) is much longer: only the walkway goes round it.
+    const wall = [{ group_id: 1, coordinates: [ll(20, -300), ll(20, 24), ll(20.5, 24), ll(20.5, -300), ll(20, -300)] }];
     const office = { id: 9, type: 'location', name: 'Office', latitude: at(40, 0).latitude, longitude: at(40, 0).longitude, floor_level: 0, elevation: 0, path_type: 'outside', building_id: null };
     const walk = { id: 7, kind: 'walkway', status: 'existing', coordinates: [ll(0, 0), ll(0, 25), ll(40, 25), ll(40, 0)] };
     const start = at(0, 0);
@@ -59,4 +59,18 @@ test('a route keeps to the walkway when there is one, and goes straight where th
     const straight = computeRoute([lone], 9, at(0, 0).latitude, at(0, 0).longitude, 0, []);
     assert.equal(straight.success, true);
     assert.equal(straight.path.filter((p) => p.type !== 'user').length, 1, 'straight there');
+});
+
+test('a route goes round a bend in a wall, outside it, to the way in', () => {
+    // A campus wall bent like a roof: up from (0,0) to its corner at (20,30), down to (40,0), with no
+    // gap anywhere along it. The way in is past its west end. From outside, behind the east stretch,
+    // the straight line to the way in crosses the wall: only a point at the bend lets the route round it.
+    const wall = [{ group_id: 1, coordinates: [ll(0, 0), ll(20, 30), ll(40, 0)] }];
+    const inside = { id: 7, type: 'location', name: 'Canteen', latitude: at(-15, 5).latitude, longitude: at(-15, 5).longitude, floor_level: 0, elevation: 0, path_type: 'outside', building_id: null };
+    const pin = at(36, 15);
+    const r = computeRoute([inside], 7, pin.latitude, pin.longitude, 0, wall);
+    assert.equal(r.success, true, r.message);
+    const steps = r.path.slice(1).map((p, i) => [r.path[i], p]);
+    assert.ok(!steps.some(([a, b]) => a.type !== 'user' && segmentCrossesBorder(a, b, wall)), 'never through the wall');
+    assert.ok(r.path.some((p) => p.latitude > at(0, 30).latitude), 'over the top of the bend, outside it');
 });

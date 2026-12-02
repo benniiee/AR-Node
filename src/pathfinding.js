@@ -392,6 +392,55 @@ export function wallEndWaypoints(walls) {
             });
         });
     });
+    return [...out, ...wallCornerWaypoints(walls)];
+}
+
+/** Degrees a wall must bend at a corner before a route needs a point to turn round it. */
+const WALL_CORNER_MIN_TURN_DEG = 12;
+
+/**
+ * Points just off each bend in a wall, one either side of it, where a route turns round the corner (as at
+ * an open end): without them a route outside a bent campus wall had nothing to go round the bend by, and
+ * a pin outside it found no way to the gate further along. Same handling as wall ends (wall_end).
+ */
+export function wallCornerWaypoints(walls) {
+    const out = [];
+    (walls || []).forEach((w, gi) => {
+        let c = (w?.coordinates || []).filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lng));
+        const closedRing = c.length > 3 && +c[0].lat === +c[c.length - 1].lat && +c[0].lng === +c[c.length - 1].lng;
+        if (closedRing) c = c.slice(0, -1);
+        if (c.length < 3) return;
+        const key = Number.isFinite(Number(w.group_id)) ? Number(w.group_id) : gi;
+        const from = closedRing ? 0 : 1;
+        const to = closedRing ? c.length : c.length - 1;
+        for (let i = from; i < to; i += 1) {
+            const at = c[i];
+            const unit = (q) => {
+                const [e, n] = toLocalMeters(+q.lat, +q.lng, +at.lat, +at.lng);
+                const len = Math.hypot(e, n);
+                return len < 1e-6 ? null : [e / len, n / len];
+            };
+            const u1 = unit(c[(i - 1 + c.length) % c.length]);
+            const u2 = unit(c[(i + 1) % c.length]);
+            if (!u1 || !u2) continue;
+            const turnDeg = 180 - (Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))) * 180) / Math.PI;
+            if (turnDeg < WALL_CORNER_MIN_TURN_DEG) continue;
+            // Along the bisector, far enough out that the point clears both stretches by WALL_END_STEP_M.
+            const bx = u1[0] + u2[0];
+            const by = u1[1] + u2[1];
+            const bl = Math.hypot(bx, by);
+            if (bl < 1e-6) continue;
+            const halfAngle = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))) / 2;
+            const step = WALL_END_STEP_M / Math.max(0.3, Math.sin(halfAngle));
+            [1, -1].forEach((side, k) => {
+                const p = fromLocalMeters(+at.lat, +at.lng, (side * bx / bl) * step, (side * by / bl) * step);
+                out.push({
+                    id: -(900000000 + key * 2000 + i * 2 + k), type: 'route', name: null, wall_end: true,
+                    latitude: p.latitude, longitude: p.longitude, elevation: 0, floor_level: 0, path_type: 'outside', building_id: null,
+                });
+            });
+        }
+    });
     return out;
 }
 
@@ -923,7 +972,7 @@ export function computeRoute(nodes, destinationId, userLat, userLng, userElevati
             startElevation = here.reduce((sum, n) => sum + (Number(n.elevation) || 0), 0) / here.length;
         }
     }
-    const nearbyEntries = findNearbyRouteNodes(routableNodes, userLat, userLng, startElevation, borders, 5, userFloor, destination.id);
+    let nearbyEntries = findNearbyRouteNodes(routableNodes, userLat, userLng, startElevation, borders, 5, userFloor, destination.id);
     if (nearbyEntries.length === 0) {
         const onThisFloor = routableNodes.some((n) => userFloor === null || floorOf(n) === userFloor);
         return {
@@ -1018,6 +1067,15 @@ export function computeRoute(nodes, destinationId, userLat, userLng, userElevati
         // outside them): retry on the whole walking network before saying there is no way.
         path = dijkstra(graphFor(routableNodes), '__user__', String(destination.id), estimateTo);
     }
+    // Only the inside of a wall's corners in reach, right beside the wall: GPS drift put the pin on the
+    // wrong side of it. Start from the nearest entry across it instead (as when nothing is in reach).
+    if (path === null && nearbyEntries.every((e) => e.node.wall_end) && distanceToWalls(userLat, userLng, borders) <= WALL_GPS_SLACK_M) {
+        const drift = findNearbyRouteNodes(routableNodes.filter((n) => !n.wall_end), userLat, userLng, startElevation, [], 1, userFloor, destination.id);
+        if (drift.length) {
+            nearbyEntries = drift;
+            path = dijkstra(graphFor(routableNodes), '__user__', String(destination.id), estimateTo);
+        }
+    }
 
     if (path === null) {
         const needsStairs = userFloor !== null && userFloor !== destFloor;
@@ -1048,15 +1106,20 @@ export function computeRoute(nodes, destinationId, userLat, userLng, userElevati
                 : null);
             if (crossed) buildingMessage = `The only way there goes through ${crossed.short_name || crossed.name || 'a building'}, which is closed right now.`;
         }
+        // All you can reach is the inside of a wall's corners: walled in (a closed loop of wall round you).
+        const walledIn = !bridgeMessage && !buildingMessage && !rainNow && !needsStairs && nearbyEntries.every((e) => e.node.wall_end);
         return {
             success: false,
             closed_bridge: Boolean(bridgeMessage),
             closed_building: Boolean(buildingMessage),
+            ...(walledIn ? { walled_in: true } : {}),
             message: bridgeMessage || buildingMessage || (rainNow
                 ? closedMessage
                 : needsStairs
                     ? `No staircase connects ${floorPhrase(userFloor)} to ${floorPhrase(destFloor)} yet.`
-                    : 'No walking path from where you are to there. Place your pin on a campus path and try again.'),
+                    : walledIn
+                        ? 'A wall stands between you and every path nearby. Move your pin onto a walkway or road, or to the right side of the wall.'
+                        : 'No walking path from where you are to there. Place your pin on a campus path and try again.'),
             needs_stairs: needsStairs,
         };
     }

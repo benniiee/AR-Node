@@ -442,13 +442,13 @@ class WeatherService
     private function applyRainModel(array $state): array
     {
         if (! config('weather.use_model', true)) {
-            return $state;
+            return $state + ['model_status' => 'provider', 'model_problem' => 'The campus model is switched off (weather.use_model).'];
         }
 
         $model = RainModel::load();
 
         if ($model === null) {
-            return $state;
+            return $state + ['model_status' => 'provider', 'model_problem' => 'No trained model file (ml/model.json) was found.'];
         }
 
         // Optional second model: rain at any time within the next hour (ml/model_h60.json), same inputs.
@@ -465,13 +465,13 @@ class WeatherService
         } catch (Throwable $exception) {
             Log::warning('Rain model request failed.', ['error' => $exception->getMessage()]);
 
-            return $this->carryModelForward($state, $model);
+            return $this->carryModelForward($state, $model, 'The forecast the model reads could not be downloaded.');
         }
 
         if ($response->failed()) {
             Log::warning('Rain model request returned an error.', ['status' => $response->status()]);
 
-            return $this->carryModelForward($state, $model);
+            return $this->carryModelForward($state, $model, "The forecast the model reads answered with an error ({$response->status()}).");
         }
 
         $multiModel = $needs('needsMultiModel') ? $this->fetchMultiModel($model->needsMultiModel() ? $model : $hour) : null;
@@ -498,15 +498,30 @@ class WeatherService
         if ($p === null) {
             Log::warning('Rain model inputs were incomplete.');
 
-            return $this->carryModelForward($state, $model);
+            return $this->carryModelForward($state, $model, 'Some inputs the model needs were missing from the forecast.');
         }
 
         $usedSatellite = $model->needsSatellite() && $scored === $model;
+        $features = $scored->featuresFromPayload($payload, null, $multiModel, $metars, $scored === $model ? $satellite : null);
+        $why = $scored->explain($features);
         [$pHour, $scoredHour] = $hour === null ? [null, null] : $this->scoreModel($hour, $payload, $multiModel, $metars, $satellite);
 
         return array_merge(
             $this->withModelProbability($state, $scored, (int) round($p * 100), now()->toIso8601String()),
             $model->needsSatellite() ? ['model_satellite' => $usedSatellite] : [],
+            [
+                'model_status' => 'scored',
+                // Which inputs it had: the satellite (else its stand-in trained without one), the airport
+                // (how old its last report was) and the other forecast models.
+                'model_inputs' => [
+                    'variant' => $scored === $model ? 'full' : 'no_satellite',
+                    'satellite' => $model->needsSatellite() ? $usedSatellite : null,
+                    'airport_age_min' => isset($features['obs_age_min']) ? (int) round($features['obs_age_min']) : null,
+                    'other_models' => $multiModel !== null,
+                ],
+                'model_typical' => $why === null ? null : (int) round($why['typical'] * 100),
+                'model_reasons' => $why['reasons'] ?? [],
+            ],
             // Shown next to the 20-minute chance; routing still follows the 20-minute model only.
             $pHour === null ? [] : [
                 'rain_probability_hour' => (int) round($pHour * 100),
@@ -598,7 +613,7 @@ class WeatherService
      * @param  array<string, mixed>  $state
      * @return array<string, mixed>
      */
-    private function carryModelForward(array $state, RainModel $model): array
+    private function carryModelForward(array $state, RainModel $model, string $problem): array
     {
         $previous = Cache::get(config('weather.cache_key'));
         $scoredAt = is_array($previous) && ($previous['probability_source'] ?? null) === 'model'
@@ -609,10 +624,15 @@ class WeatherService
         if ($age === null || $age > (int) config('weather.model_carry_minutes', 40) || ! is_numeric($previous['rain_probability'] ?? null)) {
             Log::warning('Rain model could not score; using the provider probability.');
 
-            return $state;
+            return $state + ['model_status' => 'provider', 'model_problem' => $problem];
         }
 
-        return $this->withModelProbability($state, $model, (int) $previous['rain_probability'], (string) $scoredAt);
+        // The last real answer, with what it was based on.
+        return array_merge(
+            $this->withModelProbability($state, $model, (int) $previous['rain_probability'], (string) $scoredAt),
+            array_intersect_key($previous, array_flip(['model_inputs', 'model_typical', 'model_reasons'])),
+            ['model_status' => 'carried', 'model_problem' => $problem],
+        );
     }
 
     /**
@@ -623,7 +643,6 @@ class WeatherService
      */
     private function withModelProbability(array $state, RainModel $model, int $probability, string $scoredAt): array
     {
-        $rainingNow = (bool) ($state['raining_now'] ?? false);
         $penalty = (float) config('weather.rain_penalty');
 
         // The model's probability is a 20-minute chance with its own calibration, so it has its own
@@ -631,6 +650,20 @@ class WeatherService
         // ml/train.py chose on the validation period, switching off again at 60% of it.
         $rainOn = config('weather.model_rain_on') ?? (int) round($model->alertThreshold() * 100);
         $rainOff = config('weather.model_rain_off') ?? (int) round($rainOn * 0.6);
+
+        // "Raining now" from the forecast alone (no fresh airport report, no students' reports) is the
+        // forecast model's guess for the grid square, not an observation: it closed every outdoor path on
+        // a dry night while the airport's last report and the satellite said dry. It stands only when the
+        // campus model also expects rain (at or above its alert level). The airport and students still
+        // decide on their own.
+        if (($state['raining_now'] ?? false) && ($state['raining_now_source'] ?? 'forecast') === 'forecast' && $probability < $rainOn) {
+            $state['raining_now'] = false;
+            $state['raining_now_overruled'] = true;
+            if (in_array($state['condition'] ?? null, ['drizzle', 'rain', 'showers', 'thunderstorm'], true)) {
+                $state['condition'] = 'cloudy';
+            }
+        }
+        $rainingNow = (bool) ($state['raining_now'] ?? false);
         $rainMode = $this->resolveRainMode($rainingNow, $probability, (int) $rainOn, (int) $rainOff);
 
         $multiplier = $rainingNow
@@ -646,6 +679,8 @@ class WeatherService
             'rain_probability' => $probability,
             'probability_source' => 'model',
             'probability_horizon_minutes' => $model->horizonMinutes(),
+            // The model's alert level (%): rain mode from here, and what the forecast's "raining now" must reach.
+            'rain_alert' => (int) $rainOn,
             'model_scored_at' => $scoredAt,
             'rain_mode' => $rainMode,
             'rain_multiplier' => $multiplier,

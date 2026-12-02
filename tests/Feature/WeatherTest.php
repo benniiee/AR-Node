@@ -432,6 +432,76 @@ class WeatherTest extends TestCase
         $this->assertSame(28.5, $state['temperature_c']);
     }
 
+    /**
+     * The forecast says drizzle now (code 55), the airport's last report is 3 hours old (silent overnight),
+     * and a one-input campus model gives exp(intercept) odds: -3 = 5%, 0 = 50% (its alert level is 20%).
+     */
+    private function fakeSilentAirportDrizzleForecast(float $modelIntercept): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'rain_model_');
+        file_put_contents($path, json_encode([
+            'recommended' => true, 'horizon_minutes' => 20, 'alert_threshold' => 0.2,
+            'features' => ['precip_0'], 'mean' => [0], 'scale' => [1], 'coef' => [1], 'intercept' => $modelIntercept,
+        ]));
+        config(['weather.model_path' => $path, 'weather.hour_model_path' => sys_get_temp_dir().'/no-hour-model.json']);
+        $this->travelTo(new \DateTimeImmutable('2026-11-13 01:07', new \DateTimeZone('Asia/Manila')));
+
+        Http::fake(function (Request $request) {
+            if (str_contains($request->url(), 'aviationweather.gov')) {
+                return Http::response([['obsTime' => now()->subMinutes(180)->getTimestamp(), 'rawOb' => 'METAR RPMZ 121400Z 08002KT 9999 FEW017 26/25 Q1012']]);
+            }
+
+            return str_contains($request->url(), 'minutely_15=')
+                ? Http::response([
+                    'minutely_15' => ['time' => ['2026-11-13T00:45', '2026-11-13T01:00'], 'precipitation' => [0.0, 0.0], 'wind_direction_10m' => [75, 80]],
+                    'hourly' => ['time' => ['2026-11-13T01:00']],
+                ])
+                : Http::response(['current' => ['temperature_2m' => 26.3, 'precipitation' => 0.1, 'weather_code' => 55], 'hourly' => ['precipitation_probability' => [25, 25]]]);
+        });
+    }
+
+    public function test_with_the_airport_silent_the_forecasts_drizzle_needs_the_model_to_agree(): void
+    {
+        $this->fakeSilentAirportDrizzleForecast(-3.0);
+
+        $state = app(WeatherService::class)->refresh();
+
+        // The model says 5%, under its 20% alert level: not raining, outdoor paths stay open.
+        $this->assertSame(5, $state['rain_probability']);
+        $this->assertFalse($state['raining_now']);
+        $this->assertTrue($state['raining_now_overruled']);
+        $this->assertSame('forecast', $state['raining_now_source']);
+        $this->assertSame('cloudy', $state['condition']);
+        $this->assertFalse($state['rain_mode']);
+        // 5% is under the penalty ramp (from 10%): routes are not penalised at all.
+        $this->assertSame(1.0, $state['rain_multiplier']);
+    }
+
+    public function test_with_the_airport_silent_the_forecasts_drizzle_stands_when_the_model_expects_rain(): void
+    {
+        $this->fakeSilentAirportDrizzleForecast(0.0);
+
+        $state = app(WeatherService::class)->refresh();
+
+        $this->assertSame(50, $state['rain_probability']);
+        $this->assertTrue($state['raining_now']);
+        $this->assertArrayNotHasKey('raining_now_overruled', $state);
+        $this->assertTrue($state['rain_mode']);
+        $this->assertSame((float) config('weather.rain_penalty'), $state['rain_multiplier']);
+    }
+
+    public function test_without_the_model_the_forecasts_drizzle_still_means_raining(): void
+    {
+        $this->fakeSilentAirportDrizzleForecast(-3.0);
+        config(['weather.use_model' => false]);
+
+        $state = app(WeatherService::class)->refresh();
+
+        $this->assertTrue($state['raining_now']);
+        $this->assertSame('forecast', $state['raining_now_source']);
+        $this->assertTrue($state['rain_mode']);
+    }
+
     public function test_a_fresh_airport_report_gives_the_heat_index_now(): void
     {
         // The forecast says 28.5 C; the airport measured 35 C with a 27 C dew point 20 minutes ago.

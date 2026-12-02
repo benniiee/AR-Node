@@ -34,7 +34,91 @@ const pct = (v) => (v === null || v === undefined ? '-' : `${Math.round(v)}%`);
 const deg = (v) => (v === null || v === undefined ? '-' : `${Number(v).toFixed(1)} °C`);
 const num = (v, d = 3) => (v === null || v === undefined ? '-' : Number(v).toFixed(d));
 
+/**
+ * The rain model's inputs in plain words (ml/common.py, ml/satellite.py), with how to show each value.
+ * Satellite temperatures are cloud tops: the colder, the higher and thicker the cloud.
+ */
+const mm = (v) => `${Number(v).toFixed(1)} mm`;
+const c1 = (v) => `${Number(v).toFixed(1)} °C`;
+const share = (v) => `${Math.round(Number(v) * 100)}%`;
+const yesNo = (v) => (Number(v) >= 0.5 ? 'yes' : 'no');
+const MODEL_INPUTS = {
+    precip_0: ['Forecast rain in this 15 minutes', mm],
+    precip_1: ['Forecast rain 15 minutes ago', mm],
+    precip_2: ['Forecast rain 30 minutes ago', mm],
+    precip_sum_1h: ['Forecast rain over the last hour', mm],
+    precip_sum_3h: ['Forecast rain over the last 3 hours', mm],
+    rain_code_now: ['The forecast calls it rain now', yesNo],
+    temp: ['Temperature', c1],
+    temp_change_1h: ['Temperature change in the last hour', c1],
+    humidity: ['Humidity', (v) => `${Math.round(v)}%`],
+    dewpoint_depression: ['Gap to the dew point (small = air close to saturated)', c1],
+    wind_speed: ['Wind speed', (v) => `${Math.round(v)} km/h`],
+    wind_gust: ['Wind gusts', (v) => `${Math.round(v)} km/h`],
+    wind_dir_sin: ['Wind direction (east-west part)', (v) => Number(v).toFixed(2)],
+    wind_dir_cos: ['Wind direction (north-south part)', (v) => Number(v).toFixed(2)],
+    cape: ['Storm energy in the air (CAPE)', (v) => `${Math.round(v)} J/kg`],
+    pressure: ['Air pressure', (v) => `${Math.round(v)} hPa`],
+    pressure_change_3h: ['Air pressure change over 3 hours', (v) => `${Number(v).toFixed(1)} hPa`],
+    cloud_cover: ['Cloud cover', (v) => `${Math.round(v)}%`],
+    precip_prob_next_hour: ["Open-Meteo's rain chance for the next hour", (v) => `${Math.round(v)}%`],
+    fcst_precip_next_hour: ['Forecast rain in the next hour', mm],
+    hour_sin: ['Time of day', () => ''],
+    hour_cos: ['Time of day', () => ''],
+    doy_sin: ['Time of year', () => ''],
+    doy_cos: ['Time of year', () => ''],
+    obs_rain: ['Airport reports rain', yesNo],
+    obs_rain_fresh: ['Airport rain report (counts less as it ages)', (v) => Number(v).toFixed(2)],
+    obs_rain_2h: ['Airport reported rain in the last 2 hours', yesNo],
+    obs_thunder: ['Airport reports thunder', yesNo],
+    obs_vicinity: ['Airport sees showers nearby', yesNo],
+    obs_convective_cloud: ['Airport sees storm clouds', yesNo],
+    obs_lightning: ['Airport reports lightning', yesNo],
+    obs_recent_rain: ['Airport: rain recently stopped', yesNo],
+    obs_age_min: ['Age of the latest airport report', (v) => (Number(v) >= 120 ? 'none in 2 hours' : `${Math.round(v)} min`)],
+    mm_wet_share: ['Forecast models expecting rain', share],
+    mm_precip_mean: ['Rain across the forecast models (average)', mm],
+    mm_cloud_mean: ['Cloud cover across the forecast models (average)', (v) => `${Math.round(v)}%`],
+    mm_thunder_share: ['Forecast models expecting thunder', share],
+    sat_bt_campus: ['Satellite: cloud-top temperature over campus', c1],
+    sat_bt_min_10km: ['Satellite: coldest cloud top within 10 km', c1],
+    sat_bt_min_30km: ['Satellite: coldest cloud top within 30 km', c1],
+    sat_cold_10km: ['Satellite: storm-cold cloud within 10 km', share],
+    sat_cold_30km: ['Satellite: storm-cold cloud within 30 km', share],
+    sat_cooling_20min: ['Satellite: cloud tops warming (+) or cooling (-) over 20 minutes', c1],
+    sat_upwind_cold: ['Satellite: storm-cold cloud upwind', share],
+    sat_cooling_10min: ['Satellite: cloud tops warming (+) or cooling (-) over 10 minutes', c1],
+    sat_min_cooling_10min: ['Satellite: coldest cloud top, change over 10 minutes', c1],
+    sat_sustained_cooling: ['Satellite: steady cooling of the cloud tops', c1],
+    sat_wv_campus: ['Satellite water-vapour reading over campus', c1],
+    sat_wv_minus_ir_campus: ['Satellite: how close the cloud top over campus is to the top of the weather (0 = towering storm cloud)', c1],
+    sat_wv_minus_ir_10km: ['Satellite: tallest cloud within 10 km (0 = towering storm cloud)', c1],
+    sat_wv_min_30km: ['Satellite water-vapour reading, coldest within 30 km', c1],
+    sat_phase_water_10km: ['Satellite: water clouds within 10 km', share],
+    sat_phase_supercooled_10km: ['Satellite: supercooled clouds within 10 km', share],
+    sat_phase_ice_10km: ['Satellite: ice (storm-top) clouds within 10 km', share],
+    sat_phase_cloudy_30km: ['Satellite: cloudy share within 30 km', share],
+    sat_phase_missing: ['Satellite cloud-type scan missing', yesNo],
+};
+/** One push on the rain chance in words: how strong and which way. */
+const pushWords = (push) => {
+    const size = Math.abs(push);
+    const strength = size >= 1.5 ? 'Strongly' : size >= 0.6 ? 'Clearly' : 'Slightly';
+    return `${strength} ${push < 0 ? 'lowers' : 'raises'} the chance`;
+};
+
 const CSS = `
+    .wx-why { display: flex; flex-direction: column; gap: 12px; }
+    .wx-why p { margin: 0; font-size: ${TYPE.sub}; line-height: 1.55; color: ${C.text || C.white}; }
+    .wx-why .wx-why-muted { color: ${C.muted}; }
+    .wx-why ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .wx-why li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline;
+        padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid ${C.hairline}; }
+    .wx-why-name { font-size: ${TYPE.sub}; font-weight: 600; min-width: 0; }
+    .wx-why-value { font-size: ${TYPE.sub}; font-variant-numeric: tabular-nums; color: ${C.muted}; white-space: nowrap; }
+    .wx-why-push { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: ${TYPE.desc}; color: ${C.muted}; }
+    .wx-why-bar { flex: 0 0 auto; height: 6px; border-radius: 3px; background: ${C.muted}; opacity: 0.7; }
+    .wx-why-note { padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(250, 204, 21, 0.35); background: rgba(250, 204, 21, 0.06); }
     .wx-page {
         position: absolute; inset: 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
         background: ${C.page}; padding: clamp(20px, 2.5vw, 30px) clamp(16px, 2.25vw, 26px) 44px;
@@ -486,6 +570,109 @@ function CardHead({ id, title, question, verdict }) {
     );
 }
 
+/**
+ * Why the rain chance is what it is, from the live weather state: whether the campus model ran (or why
+ * not, and what was used instead), which inputs it had, the chance an average moment gets, the inputs
+ * that pushed it most, and where "raining now" came from (a different source from the chance).
+ */
+function RainWhy({ live }) {
+    if (!live || live.status === 'unavailable') return null;
+    const inputs = live.model_inputs || {};
+    const reasons = Array.isArray(live.model_reasons) ? live.model_reasons : [];
+    const at = (iso) => (iso ? fmt.clock.format(Date.parse(iso)) : '');
+    const have = [];
+    const missing = [];
+    if (inputs.satellite === true) have.push('the satellite'); else if (inputs.satellite === false) missing.push('the satellite (no recent scan, so its stand-in trained without satellite ran)');
+    if (inputs.other_models) have.push('several forecast models'); else if (inputs.other_models === false) missing.push('the other forecast models');
+    if (inputs.airport_age_min !== null && inputs.airport_age_min !== undefined) {
+        if (inputs.airport_age_min >= 120) missing.push('the airport (no report in the last 2 hours)');
+        else have.push(`the airport (report ${inputs.airport_age_min} min old)`);
+    }
+    const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+    const status = live.model_status;
+    const maxPush = Math.max(0.5, ...reasons.map((r) => Math.abs(r.push)));
+    const rainSource = {
+        airport: `the airport's report${live.airport_report_at ? ` at ${at(live.airport_report_at)}` : ''}`,
+        reports: `${live.rain_reports} students tapping "It's raining here"`,
+        forecast: `Open-Meteo's current weather ("${live.condition || 'rain'}"), because the airport has no fresh report to check it against`,
+    }[live.raining_now_source] || 'the forecast';
+
+    return (
+        <section className="ui-card" aria-labelledby="wx-why">
+            <div className="wx-card-head">
+                <Tip text="What the rain chance above is based on, so a 0% (or 90%) can be checked instead of trusted blindly." block>
+                    <h2 className="ui-card-title" id="wx-why">Why the rain chance is {pct(live.rain_probability)}<Info /></h2>
+                </Tip>
+                <span className={`ui-badge${status === 'scored' ? ' ui-badge-ok' : ' ui-badge-attention'}`}>
+                    {status === 'scored' ? 'Campus model' : status === 'carried' ? 'Last model answer' : 'Fallback: Open-Meteo'}
+                </span>
+            </div>
+            <div className="wx-why">
+                {status === 'scored' && (
+                    <p>
+                        The campus rain model worked this out at {at(live.model_scored_at)}
+                        {have.length ? ` from the forecast, ${list(have)}` : ' from the forecast'}.
+                        {missing.length ? ` It did not have ${list(missing)}.` : ''}
+                    </p>
+                )}
+                {status === 'carried' && (
+                    <p>
+                        The model could not run on the last update: {live.model_problem} The chance shown is its last real answer, from {at(live.model_scored_at)} (kept for up to 40 minutes).
+                    </p>
+                )}
+                {status === 'provider' && (
+                    <p>
+                        This is a fallback. The campus model is not being used: {live.model_problem} The chance shown is Open-Meteo&apos;s own rain chance for the hour, which matched the airport far less well when the model was tested.
+                    </p>
+                )}
+                {status === 'scored' && live.model_typical !== null && live.model_typical !== undefined && (
+                    <p className="wx-why-muted">
+                        It answers one question: will it rain on campus in the next 20 minutes? At an ordinary moment the answer is about {pct(live.model_typical)}, because rain within any given 20 minutes is rare,
+                        so a low number is the normal answer on a dry spell, not a fault.
+                        {live.rain_probability_hour !== undefined ? ` Its chance of rain at any time in the next hour is ${pct(live.rain_probability_hour)} (it warns from ${pct(live.rain_hour_alert)}).` : ''}
+                    </p>
+                )}
+                {reasons.length > 0 && (
+                    <>
+                        <p className="wx-why-muted">What moved the answer most{status === 'carried' ? ' (at its last answer)' : ''}:</p>
+                        <ul>
+                            {reasons.map((r) => {
+                                const [name, show] = MODEL_INPUTS[r.feature] || [r.feature, (v) => String(v)];
+                                const value = show(r.value);
+                                return (
+                                    <li key={r.feature}>
+                                        <span className="wx-why-name">{name}</span>
+                                        <span className="wx-why-value">{value}</span>
+                                        <span className="wx-why-push">
+                                            <span className="wx-why-bar" style={{ width: `${Math.round((Math.abs(r.push) / maxPush) * 120)}px` }} aria-hidden="true" />
+                                            {r.push < 0 ? '↓' : '↑'} {pushWords(r.push)}
+                                        </span>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </>
+                )}
+                {!live.raining_now && live.raining_now_overruled && (
+                    <p className="wx-why-note">
+                        Open-Meteo&apos;s current weather said it was raining, but the airport has no fresh report to confirm it
+                        and the campus model expects no rain ({pct(live.rain_probability)}, under its {pct(live.rain_alert)} alert level), so the app does not
+                        treat it as raining: outdoor paths stay open. A fresh airport report, two students&apos; reports, or the model
+                        rising to its alert level would turn rain on.
+                    </p>
+                )}
+                {live.raining_now && (
+                    <p className="wx-why-note">
+                        Rain routing says &quot;raining now&quot; because of {rainSource}. That is a separate check from the
+                        20-minute chance above, so the two can disagree: outdoor paths stay closed while it says raining,
+                        whatever the chance is.
+                    </p>
+                )}
+            </div>
+        </section>
+    );
+}
+
 /** The latest refresh: the rain and heat numbers, each with its routing mode. */
 function NowStrip({ latest }) {
     if (!latest) return null;
@@ -496,7 +683,7 @@ function NowStrip({ latest }) {
                 tip={`Chance of rain on campus in the next 20 minutes, ${latest.probability_source === 'model' ? 'from the campus rain model' : "from Open-Meteo's forecast (the model could not run)"}.`} />
             <Tile label="Rain routing" value={RAIN_EFFECTS[latest.rain_effect]?.short ?? (latest.rain_mode ? 'On' : 'Off')}
                 sub={{ closed: 'Raining now', covered: 'Outdoor paths cost more', watch: 'Rain possible · routes unchanged' }[latest.rain_effect] ?? null}
-                tip="What the rain does to routes right now. Off: normal routing. Watch only: rain is possible soon (the chance reached the alert level), a warning only, routes are unchanged. Covered paths preferred: rain is likely, so outdoor paths cost more and a covered way wins when it is close. Outdoor paths closed: it is raining now (the airport's report, or two students' reports), so routes use covered paths only." />
+                tip="What the rain does to routes right now. Off: normal routing. Watch only: rain is possible soon (the chance reached the alert level), a warning only, routes are unchanged. Covered paths preferred: rain is likely, so outdoor paths cost more and a covered way wins when it is close. Outdoor paths closed: it is raining now (the airport's report; two students' reports; or, when the airport has no fresh report, Open-Meteo's current weather), so routes use covered paths only. The panel below the tiles says which one." />
             <Tile label="Heat index" value={deg(latest.heat_index_c)} sub={category}
                 tip="How hot it feels (temperature and humidity together), with its PAGASA warning level." />
             <Tile label="Heat mode" value={latest.heat_mode ? 'On' : 'Off'} sub={latest.heat_mode ? 'Outdoor paths closed' : null}
@@ -690,6 +877,14 @@ export default function AdminWeather({ fail }) {
     const [loading, setLoading] = useState(true);
     const [reload, setReload] = useState(0);
     const [updating, setUpdating] = useState(false);
+    // The live weather state: what the model was based on (RainWhy). Not fatal when it fails.
+    const [live, setLive] = useState(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        api.getWeather().then((w) => { if (!cancelled) setLive(w); }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [reload]);
 
     useEffect(() => {
         let cancelled = false;
@@ -729,6 +924,7 @@ export default function AdminWeather({ fail }) {
                     </Tip>
                 </header>
                 {latest && <NowStrip latest={latest} />}
+                <RainWhy live={live} />
                 <div className="wx-filters">
                     <div className="wx-seg" role="group" aria-label="Period">
                         {PERIODS.map((p) => (

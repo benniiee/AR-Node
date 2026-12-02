@@ -49,6 +49,27 @@ class RainModelTest extends TestCase
         return new DateTimeImmutable($time, new DateTimeZone('Asia/Manila'));
     }
 
+    public function test_its_explanation_adds_up_to_its_answer_strongest_reason_first(): void
+    {
+        $path = $this->dir.'/explain.json';
+        file_put_contents($path, json_encode([
+            'features' => ['humidity', 'cloud_cover', 'temp'], 'mean' => [80.0, 50.0, 28.0], 'scale' => [10.0, 25.0, 2.0],
+            'coef' => [0.8, 0.3, -0.1], 'intercept' => -3.0, 'calibration' => ['a' => 1.2, 'b' => -0.2], 'alert_threshold' => 0.2,
+        ]));
+        $model = RainModel::loadForTesting($path);
+        $features = ['humidity' => 95.0, 'cloud_cover' => 10.0, 'temp' => 28.5];
+
+        $why = $model->explain($features);
+
+        $this->assertSame(['humidity', 'cloud_cover', 'temp'], array_column($why['reasons'], 'feature'));
+        $this->assertGreaterThan(0, $why['reasons'][0]['push'], 'humid air raises it');
+        $this->assertLessThan(0, $why['reasons'][1]['push'], 'clear sky lowers it');
+        // The typical chance plus every push is the answer (in log-odds).
+        $logit = fn (float $p): float => log($p / (1 - $p));
+        $this->assertEqualsWithDelta($logit($model->score($features)), $logit($why['typical']) + array_sum(array_column($why['reasons'], 'push')), 0.01);
+        $this->assertNull($model->explain(['humidity' => 90.0]), 'incomplete inputs: no explanation');
+    }
+
     public function test_it_knows_which_extra_inputs_it_needs(): void
     {
         $both = $this->model();

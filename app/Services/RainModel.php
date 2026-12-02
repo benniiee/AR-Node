@@ -288,6 +288,37 @@ class RainModel
     }
 
     /**
+     * Why the model gave its answer: each input's push on the chance (its weight times how far the input
+     * is from its training average, after calibration), strongest first, and the chance an average
+     * moment gets. Pushes add up: the typical chance plus every push is the answer. Logistic models only
+     * (trees have no per-input push): null for trees or incomplete inputs.
+     *
+     * @param  array<string, float>|null  $features
+     * @return array{typical: float, reasons: list<array{feature: string, value: float, push: float}>}|null
+     */
+    public function explain(?array $features, int $top = 6): ?array
+    {
+        if ($features === null || ($this->model['kind'] ?? 'logistic') === 'trees' || $this->score($features) === null) {
+            return null;
+        }
+        $a = (float) ($this->model['calibration']['a'] ?? 1.0);
+        $b = (float) ($this->model['calibration']['b'] ?? 0.0);
+        $reasons = [];
+        foreach ($this->model['features'] as $i => $name) {
+            $value = round((float) $features[$name], 9);
+            $scale = (float) $this->model['scale'][$i];
+            $push = $a * (float) $this->model['coef'][$i] * (($value - (float) $this->model['mean'][$i]) / ($scale ?: 1.0));
+            $reasons[] = ['feature' => $name, 'value' => round($value, 3), 'push' => round($push, 3)];
+        }
+        usort($reasons, fn (array $x, array $y): int => abs($y['push']) <=> abs($x['push']));
+
+        return [
+            'typical' => round(1.0 / (1.0 + exp(-($a * (float) $this->model['intercept'] + $b))), 4),
+            'reasons' => array_slice($reasons, 0, $top),
+        ];
+    }
+
+    /**
      * Mirror of ml/common.py::build_features() (+ build_obs_features() and
      * build_multimodel_features() when the model uses them) for ONE time step.
      *

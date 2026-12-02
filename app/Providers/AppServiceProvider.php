@@ -39,6 +39,21 @@ class AppServiceProvider extends ServiceProvider
             $model::deleted(fn () => MapSnapshot::refreshAfterResponse());
         }
 
+        // Every API request (bootstrap/app.php, throttleApi), against floods: 100 a minute per student
+        // account, 100 a minute per address for guests (no account), 300 for staff, whose map editing
+        // sends bursts (dragging pins, drawing paths). The stricter limiters below still apply on top.
+        // The token is read here with the sanctum guard because this runs before auth:sanctum.
+        RateLimiter::for('api', function (Request $request) {
+            $user = $request->user('sanctum');
+            $tooMany = fn () => response()->json(['message' => 'Too many requests. Please wait a moment and try again.'], 429);
+
+            if ($user === null) {
+                return Limit::perMinute(100)->by('api|ip:'.$request->ip())->response($tooMany);
+            }
+
+            return Limit::perMinute($user->isStaff() ? 300 : 100)->by('api|user:'.$user->id)->response($tooMany);
+        });
+
         // Named limiters, so each has its own counter. (A plain throttle:10,1 keys only on
         // the IP, so every throttled route shared ONE counter: map reads used up logins.)
         // Sign-in, against password guessing: only FAILED tries count (a 422), 10 a minute per

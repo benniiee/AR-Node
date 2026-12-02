@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\NgrokTunnelHeaders;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -16,7 +17,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Add ngrok's skip-warning header to every response so the free-plan interstitial
         // is never shown on fresh mobile visits (PWA manifest, service worker, tiles).
-        $middleware->append(\App\Http\Middleware\NgrokTunnelHeaders::class);
+        $middleware->append(NgrokTunnelHeaders::class);
+
+        // Rate-limit every /api route with the 'api' limiter (AppServiceProvider): students and
+        // guests 100 requests a minute, staff 300.
+        $middleware->throttleApi();
 
         // API-only app: return 401 JSON instead of redirecting to a
         // non-existent "login" route when auth:sanctum rejects a request.

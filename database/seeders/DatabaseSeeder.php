@@ -34,5 +34,8 @@ class DatabaseSeeder extends Seeder
 
         // Sample department staff (CCS, CSM) for demoing staff permissions.
         $this->call(DemoStaffSeeder::class);
+
+        // A second admin, and people's names for both, so the activity log says who did what.
+        $this->call(DemoAdminSeeder::class);
     }
 }

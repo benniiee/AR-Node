@@ -2147,6 +2147,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const pondRimMat = new THREE.MeshStandardMaterial({ color: 0x9c9488, roughness: 0.95 });
         const twinRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a4a2f, roughness: 0.85, metalness: 0.2, side: THREE.DoubleSide, flatShading: true });
         const gateRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.4 });
+        const gateSteelMat = new THREE.MeshStandardMaterial({ color: 0x2f3136, roughness: 0.45, metalness: 0.6 });
         // An arch's signboard: its words painted on both faces (a canvas texture), the rim plain.
         const signMaterial = (text) => {
             const canvas = document.createElement('canvas');
@@ -2408,6 +2409,23 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                     const text = String(o.sign_text || o.name || '').trim();
                     const board = box(0.24, 1.1, W + 0.8, text ? signMaterial(text) : boardMat, mid.x, AH - 0.55, mid.z, rotY);
                     board.userData.gateSign = true;
+                }
+                // The gate open, as on the 2.5D map: two leaves inside the opening, hinged on the pillars and
+                // swung in (at most 2.5 m long). The twin entrance has its own.
+                if (style !== 'twin') {
+                    const leafMat = style === 'plain' ? gateSteelMat : gateRedMat;
+                    const leafH = Math.min(H - 0.3, style === 'framed' ? 2.2 : 2);
+                    const u0 = -half + 0.35;
+                    const u1 = style === 'framed' && W >= 3.6 ? half - 1.5 : half - 0.35;
+                    const len = Math.min((u1 - u0) / 2, 2.5);
+                    for (const [hingeU, sign] of [[u0, 1], [u1, -1]]) {
+                        const rail = at(hingeU + sign * 0.08, len / 2);
+                        for (const y of [0.12, leafH]) box(len, 0.06, 0.05, leafMat, rail.x, y, rail.z, rotY);
+                        for (let v = 0.05; v <= len; v += 0.15) {
+                            const c = at(hingeU + sign * 0.08, v);
+                            box(0.035, leafH - 0.12, 0.035, leafMat, c.x, (leafH + 0.12) / 2, c.z, rotY);
+                        }
+                    }
                 }
                 if (o.guardhouse) {
                     const c = at(half + 1.6, 2.1);

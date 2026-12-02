@@ -279,8 +279,8 @@ export const api = {
     deleteClosure: (id) => request(`/closures/${id}`, { method: 'DELETE' }),
 
     // Activity log, 50 a page (admins: everyone; department staff: their courses' students).
-    getActivityLogs: ({ role = '', q = '', page = 1 } = {}) =>
-        request(`/activity-logs?${new URLSearchParams({ ...(role ? { role } : {}), ...(q ? { q } : {}), page })}`),
+    getActivityLogs: ({ role = '', q = '', page = 1, departmentId = '' } = {}) =>
+        request(`/activity-logs?${new URLSearchParams({ ...(role ? { role } : {}), ...(q ? { q } : {}), ...(departmentId ? { department_id: departmentId } : {}), page })}`),
 
     // "Update now" (admin only): fetch a fresh forecast without waiting for the 20-minute schedule.
     refreshWeather: () =>

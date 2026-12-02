@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Node;
 use App\Models\User;
+use Database\Seeders\DemoAdminSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -27,6 +28,33 @@ class MultiAdminTest extends TestCase
         Sanctum::actingAs($second);
 
         $this->getJson('/api/users')->assertOk()->assertJsonCount(2);
+    }
+
+    public function test_an_admin_renames_accounts_including_their_own(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin']);
+        $staff = User::factory()->create(['role' => 'faculty', 'name' => 'CSM Staff']);
+        Sanctum::actingAs($admin);
+
+        $this->putJson("/api/users/{$staff->id}", ['name' => 'Ana Reyes'])->assertOk()->assertJsonPath('name', 'Ana Reyes');
+        $this->putJson("/api/users/{$admin->id}", ['name' => '  Maria Santos '])->assertOk()->assertJsonPath('name', 'Maria Santos');
+        $this->putJson("/api/users/{$admin->id}", ['name' => '   '])->assertUnprocessable()->assertJsonValidationErrors('name');
+
+        Sanctum::actingAs($staff->fresh());
+        $this->putJson("/api/users/{$admin->id}", ['name' => 'Nope'])->assertForbidden();
+    }
+
+    public function test_the_demo_admins_have_peoples_names_and_a_given_name_is_kept(): void
+    {
+        User::factory()->create(['email' => 'admin@campus.test', 'name' => 'Admin', 'role' => 'admin']);
+
+        $this->seed(DemoAdminSeeder::class);
+
+        $this->assertSame(['Maria Lourdes Santos', 'Jerome Dela Cruz'], User::where('role', 'admin')->orderBy('id')->pluck('name')->all());
+        User::where('email', 'admin2@campus.test')->update(['name' => 'Someone Real']);
+        $this->seed(DemoAdminSeeder::class);
+        $this->assertSame(2, User::where('role', 'admin')->count());
+        $this->assertSame('Someone Real', User::where('email', 'admin2@campus.test')->value('name'));
     }
 
     public function test_an_admin_can_demote_another_admin(): void

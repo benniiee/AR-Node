@@ -26,7 +26,7 @@ import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
-    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, gateStyle, pondRing, pondFish, fishAt, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
+    treeModel, treeVisualParts, trunkTopM, crownFootprint, shedRoof, objectRect, gateEnds, gateFromEnds, gateStyle, pondRing, pondFish, fishAt, pondSplash, objectShadowRings, seededRandom, parkingLayout, PARKING_CAR_TYPES,
     objectSize, RESIZE_HANDLES, fromObjectFrame, resizeFrom, rotateTo, rotateHandleAt,
     crownFromFrame, heightHandleAt, heightTo,
 } from './campusObjects.js';
@@ -1035,6 +1035,8 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                 : action === 'hammer' ? { handle: mkLine('#8a5a2b'), head: mkLine('#52525b') }
                     : action === 'shovel' ? { handle: mkLine('#9a6b3f'), blade: mkLine('#71717a') }
                         : action === 'lunch' ? { cup: mkDot('#f8fafc', '#3f2312'), bread: mkDot('#d97706', '#78350f') }
+                        : action === 'radio' ? { body: mkLine('#1f2937'), aerial: mkLine('#0b0b0f') }
+                        : action === 'measure' ? { tape: mkLine('#facc15'), case: mkDot('#facc15', '#854d0e') }
                             : null;
             workers25D.push({
                 action, phase: rand() * Math.PI * 2, pace: 0.82 + rand() * 0.36,
@@ -1049,9 +1051,21 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
         const w1 = walls[Math.min(1, walls.length - 1)];
         const midPt = (p, q, k) => ({ lat: p.lat + (q.lat - p.lat) * k, lng: p.lng + (q.lng - p.lng) * k });
 
-        // 1 & 2. Walking in other parts of the building (upper open slab).
+        // 1. Walking across the upper open slab.
         addWorker25D({ action: 'walk', a: midPt(cPt, w0.a, 0.45), b: midPt(cPt, w0.b, 0.45), hBase: slabH, speed: 1.0 });
-        addWorker25D({ action: 'walk', vest: '#eab308', a: midPt(cPt, w1.a, 0.4), b: midPt(cPt, w1.b, 0.4), hBase: slabH, speed: 0.92 });
+        // 2-6. The rest of the slab crew at work: a metre or two in from the edges.
+        const inside = (w, t, m) => move(along(w, t), (w.normalDeg + 180) % 360, m);
+        const side = walls.find((w) => w !== front) || front;
+        // Checking the edge: leaning out over a side to look down it.
+        addWorker25D({ action: 'edge', vest: '#eab308', pos: inside(side, 0.4, 0.55), bearing: side.normalDeg, hBase: slabH });
+        // Signalling the crew below from the front edge, facing them.
+        addWorker25D({ action: 'signal', helmet: '#f8fafc', pos: inside(front, 0.55, 0.6), bearing: front.normalDeg, hBase: slabH });
+        // On the radio, half turned to the front.
+        addWorker25D({ action: 'radio', helmet: '#f8fafc', shirt: '#1e3a8a', pos: midPt(cPt, inside(front, 0.3, 1.5), 0.5), bearing: (front.normalDeg + 40) % 360, hBase: slabH });
+        // Stamping on the new slab for weak spots, working slowly along a strip of it.
+        addWorker25D({ action: 'stomp', vest: '#eab308', a: midPt(cPt, w1.a, 0.35), b: midPt(cPt, w1.b, 0.35), bearing: front.normalDeg, hBase: slabH });
+        // Measuring with a tape pinned at the front edge, backing away along it and back.
+        addWorker25D({ action: 'measure', pos: inside(front, 0.15, 1.2), a: inside(front, 0.32, 1.2), b: inside(front, 0.7, 1.2), hBase: slabH });
         // 3 & 4. Walking along different ground sides.
         addWorker25D({ action: 'walk', a: move(along(front, 0.12), front.normalDeg, 2.1), b: move(along(front, 0.52), front.normalDeg, 2.1), hBase: 0, speed: 1.1 });
         addWorker25D({ action: 'walk', vest: '#eab308', a: move(along(w1, 0.18), w1.normalDeg, 2.2), b: move(along(w1, 0.82), w1.normalDeg, 2.2), hBase: 0, speed: 1.0 });
@@ -1109,6 +1123,8 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                 if (w.action === 'hammer') { w.prop.handle.setStyle({ weight: px('handle') }); w.prop.head.setStyle({ weight: px('tool') }); }
                 if (w.action === 'shovel') { w.prop.handle.setStyle({ weight: px('handle') }); w.prop.blade.setStyle({ weight: px('tool') }); }
                 if (w.action === 'lunch') { w.prop.cup.setRadius(px('cup')); w.prop.bread.setRadius(px('bread')); }
+                if (w.action === 'radio') { w.prop.body.setStyle({ weight: px('tool') }); w.prop.aerial.setStyle({ weight: px('handle') }); }
+                if (w.action === 'measure') { w.prop.tape.setStyle({ weight: px('handle') }); w.prop.case.setRadius(px('cup')); }
             }
         };
 
@@ -1125,6 +1141,9 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                 let crouch = 0;  // hips dropping under a load, over a shovel, or to pick something up
                 let loaded = false;
                 let reach = 0;   // carriers: 1 = hands down at the ground (picking up / setting down)
+                let stompLift = 0; // the right boot raised to stamp (stomp)
+                let headFwd = 0;   // head pushed forward and down: looking at the slab or over the edge
+                let headDrop = 0;
                 if (w.action === 'walk' || w.action === 'carry') {
                     // Paced in metres a second, and his legs keep step with the ground he covers, so a
                     // worker walks across the site instead of sprinting it. He stops at each end: a
@@ -1169,9 +1188,43 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                     crouch = 0.05;
                 } else if (w.action === 'hammer') {
                     crouch = 0.03;
+                } else if (w.action === 'stomp') {
+                    // Three stamps on one spot, then a few slow steps on along the strip and stamp again.
+                    const cycle = (t * 0.32 * pace) % 1;
+                    const steps = cycle > 0.75 ? (cycle - 0.75) / 0.25 : 0;
+                    const leg = Math.floor(t * 0.32 * pace);
+                    const mix = 0.5 - 0.5 * Math.cos((leg + steps) * 0.9);
+                    pos = { lat: w.a.lat + (w.b.lat - w.a.lat) * mix, lng: w.a.lng + (w.b.lng - w.a.lng) * mix };
+                    if (steps > 0) {
+                        stride = Math.sin(steps * Math.PI * 4);
+                    } else {
+                        const beat = (cycle / 0.75) * 3 % 1;
+                        // Up slowly, down hard.
+                        stompLift = beat < 0.7 ? Math.sin((beat / 0.7) * Math.PI * 0.5) : Math.max(0, 1 - (beat - 0.7) / 0.08);
+                    }
+                    headFwd = 0.08;
+                    headDrop = 0.06;
+                } else if (w.action === 'measure') {
+                    // Backing away from the pinned end with the tape paying out, then reeling it in.
+                    const mix = 0.5 - 0.5 * Math.cos(t * 0.35 * pace);
+                    pos = { lat: w.a.lat + (w.b.lat - w.a.lat) * mix, lng: w.a.lng + (w.b.lng - w.a.lng) * mix };
+                    const toEnd = Math.atan2((w.pos.lng - pos.lng) * (kLng || 1), w.pos.lat - pos.lat) * 180 / Math.PI;
+                    bearing = toEnd;
+                    stride = Math.sin(t * 3.4) * Math.abs(Math.sin(t * 0.35 * pace)) * 0.6;
+                    crouch = 0.3;
+                    lean = 0.22;
+                    headFwd = 0.06;
+                    headDrop = 0.05;
+                } else if (w.action === 'edge') {
+                    // Leaning out to look down the side, then straightening up again.
+                    const look = Math.max(0, Math.sin(t * 0.45 * pace));
+                    lean = 0.08 + look * 0.22;
+                    crouch = look * 0.12;
+                    headFwd = 0.04 + look * 0.1;
+                    headDrop = look * 0.1;
                 }
                 // Standing workers shift their weight from foot to foot now and then.
-                const standing = w.action !== 'walk' && w.action !== 'carry' && w.action !== 'climb';
+                const standing = w.action !== 'walk' && w.action !== 'carry' && w.action !== 'climb' && w.action !== 'measure';
                 const sway = standing ? Math.sin(t * 0.7) * 0.025 : 0;
                 const ground = w.hBase + rise;
                 const right = (bearing + 90) % 360;
@@ -1190,12 +1243,13 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                 // Knees fold back on the back swing (the boot lifts instead of sliding) and forward
                 // when he crouches.
                 const kneeL = move(midPt(hipL, footL, 0.5), back, Math.max(0, -stride) * 0.14 - crouch * 0.8);
-                const kneeR = move(midPt(hipR, footR, 0.5), back, Math.max(0, stride) * 0.14 - crouch * 0.8);
+                // A raised boot (stamping) brings its knee up and forward.
+                const kneeR = move(midPt(hipR, footR, 0.5), back, Math.max(0, stride) * 0.14 - crouch * 0.8 - stompLift * 0.2);
                 const kneeH = (hipH + ground) / 2 + crouch * 0.2;
                 const liftL = Math.max(0, -stride) * 0.06;
-                const liftR = Math.max(0, stride) * 0.06;
+                const liftR = Math.max(0, stride) * 0.06 + stompLift * 0.3;
                 w.legL.setLatLngs([at(footL, ground + liftL), at(kneeL, kneeH), at(hipL, hipH)]);
-                w.legR.setLatLngs([at(footR, ground + liftR), at(kneeR, kneeH), at(hipR, hipH)]);
+                w.legR.setLatLngs([at(footR, ground + liftR), at(kneeR, kneeH + stompLift * 0.2), at(hipR, hipH)]);
                 w.bootL.setLatLngs([at(move(footL, back, 0.04), ground + liftL), at(move(footL, bearing, 0.1), ground + liftL)]);
                 w.bootR.setLatLngs([at(move(footR, back, 0.04), ground + liftR), at(move(footR, bearing, 0.1), ground + liftR)]);
                 w.shadow.setLatLng(at(pos, w.hBase));
@@ -1288,6 +1342,61 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                     handLH = ground + 1.05 + bite * 0.45;
                     w.prop.cup.setLatLng(at(handR, handRH + 0.05));
                     w.prop.bread.setLatLng(at(handL, handLH + 0.04));
+                } else if (w.action === 'signal') {
+                    // Hand signals to the crew below, one after another: both arms crossed over the head
+                    // (stop), pointing down to a spot, then a hand circling over the head (hoist).
+                    const step = Math.floor((t * 0.2 * pace) % 3);
+                    const k = t * 2.6 * pace;
+                    if (step === 0) {
+                        const cross = 0.5 + 0.5 * Math.sin(k);
+                        handL = move(move(shoulders, right, -0.28 + cross * 0.36), bearing, 0.06);
+                        handR = move(move(shoulders, right, 0.28 - cross * 0.36), bearing, 0.06);
+                        handLH = ground + 1.95;
+                        handRH = ground + 1.95;
+                    } else if (step === 1) {
+                        handR = move(move(shoulders, right, 0.18), bearing, 0.55 + Math.sin(k) * 0.05);
+                        handRH = ground + 1.05;
+                        handL = move(move(shoulders, right, -0.22), bearing, 0.04);
+                        handLH = ground + 0.95;
+                        headFwd = 0.08;
+                        headDrop = 0.06;
+                    } else {
+                        handR = move(move(shoulders, right, 0.16 + Math.cos(k * 1.6) * 0.14), bearing, 0.08 + Math.sin(k * 1.6) * 0.14);
+                        handRH = ground + 1.98;
+                        handL = move(move(shoulders, right, -0.24), bearing, 0.04);
+                        handLH = ground + 0.95;
+                    }
+                } else if (w.action === 'radio') {
+                    // Radio to the ear in the left hand, the right hand gesturing while he talks.
+                    handL = move(move(shoulders, right, -0.12), bearing, 0.06);
+                    handLH = ground + 1.56;
+                    const talk = Math.sin(t * 2.2 * pace);
+                    handR = move(move(shoulders, right, 0.26), bearing, 0.22 + talk * 0.08);
+                    handRH = ground + 1.15 + Math.max(0, talk) * 0.18;
+                    headOff = Math.sin(t * 0.35) * 0.05;
+                    w.prop.body.setLatLngs([at(handL, handLH - 0.04), at(handL, handLH + 0.1)]);
+                    w.prop.aerial.setLatLngs([at(handL, handLH + 0.1), at(handL, handLH + 0.22)]);
+                } else if (w.action === 'stomp') {
+                    // Hands on his hips while he stamps, arms out as he steps on.
+                    handL = move(move(hips, right, -0.24), bearing, -0.02);
+                    handR = move(move(hips, right, 0.24), bearing, -0.02);
+                    handLH = hipH + 0.08;
+                    handRH = hipH + 0.08;
+                } else if (w.action === 'measure') {
+                    // Tape case in the right hand near the slab; the tape runs back to the pinned end.
+                    handR = move(move(shoulders, right, 0.1), bearing, -0.05);
+                    handRH = ground + 0.5;
+                    handL = move(move(shoulders, right, -0.16), bearing, 0.1);
+                    handLH = ground + 0.75;
+                    w.prop.case.setLatLng(at(handR, handRH));
+                    w.prop.tape.setLatLngs([at(handR, handRH), at(w.pos, ground + 0.02)]);
+                } else if (w.action === 'edge') {
+                    // One hand on his knee, the other pointing down the side now and then.
+                    const point = Math.max(0, Math.sin(t * 0.45 * pace - 0.6));
+                    handL = move(move(hips, right, -0.14), bearing, 0.22);
+                    handLH = hipH - 0.3;
+                    handR = move(move(shoulders, right, 0.2), bearing, 0.3 + point * 0.25);
+                    handRH = ground + 1.0 + point * 0.1 - crouch;
                 }
                 // Elbow set slightly behind the shoulder-hand line, so the arm has a bend in it.
                 const elL = move(midPt(shL, handL, 0.5), back, 0.05);
@@ -1296,8 +1405,8 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
                 w.armR.setLatLngs([at(shR, shH), at(elR, (shH + handRH) / 2), at(handR, handRH)]);
                 w.handL.setLatLng(at(handL, handLH));
                 w.handR.setLatLng(at(handR, handRH));
-                const headPos = move(shoulders, right, headOff);
-                const headH = shH + 0.15;
+                const headPos = move(move(shoulders, right, headOff), bearing, headFwd);
+                const headH = shH + 0.15 - headDrop;
                 w.head.setLatLng(at(headPos, headH));
                 w.hat.setLatLng(at(headPos, headH + 0.08));
                 // The helmet's peak sticks out the way he faces.
@@ -2214,19 +2323,32 @@ function drawPonds(layer, frontLayer, ponds, { onSelect, selectedId, onMove, onT
         L.polygon(latlngs, { color: POND_TONES.rimEdge, weight: 1, opacity: 0.8, fill: false, interactive: false }).addTo(layer);
         if (onSelect) water.on('click', (e) => { L.DomEvent.stopPropagation(e); onSelect(o); });
         const fish = pondFish(o);
-        // Lily pads where the first fish's loop is not (L.circle sizes are metres).
+        for (const f of fish) {
+            const shape = (opts) => L.polygon([[0, 0]], { interactive: false, ...opts }).addTo(layer);
+            const ring = () => L.circle([0, 0], { radius: 0.1, color: POND_TONES.shine, weight: 1.2, opacity: 0, fill: false, interactive: false }).addTo(layer);
+            const dot = (color) => L.circle([0, 0], { radius: 0.01, stroke: false, fillColor: color, fillOpacity: 0, interactive: false }).addTo(layer);
+            // Back to front: its shadow on the pond floor, fins under the body, the body, markings, the fin
+            // along its back, eyes; then the splash (rings and drops) over the water.
+            fishes.push({
+                f,
+                shadow: shape({ stroke: false, fillColor: POND_TONES.deep, fillOpacity: 0.45 }),
+                tail: shape({ color: f.fin, weight: 0.6, opacity: 0.9, fillColor: f.fin, fillOpacity: 0.7 }),
+                finL: shape({ stroke: false, fillColor: f.fin, fillOpacity: 0.75 }),
+                finR: shape({ stroke: false, fillColor: f.fin, fillOpacity: 0.75 }),
+                body: shape({ color: mixHex(f.color, '#000000', 0.35), weight: 0.6, opacity: 0.8, fillColor: f.color, fillOpacity: 0.97 }),
+                patches: (f.patches || []).map((pt) => ({ pt, shape: shape({ stroke: false, fillColor: pt.color, fillOpacity: 0.95 }) })),
+                dorsal: L.polyline([[0, 0]], { color: mixHex(f.color, '#000000', 0.3), weight: 1, opacity: 0.7, lineCap: 'round', interactive: false }).addTo(layer),
+                eyes: [dot('#0b0b0f'), dot('#0b0b0f')],
+                rings: [ring(), ring()],
+                drops: [0, 1, 2, 3].map(() => dot('#e0f2fe')),
+            });
+        }
+        // Lily pads floating at the middle of some fish loops, over the fish swimming under them (L.circle sizes are metres).
         const rand = seededRandom((Number(o.seed) || 1) * 7 + 1);
         fish.slice(0, 3).forEach((f) => {
             if (rand() < 0.4) return;
             L.circle([f.centre.lat, f.centre.lng], { radius: 0.35 + rand() * 0.3, color: POND_TONES.padEdge, weight: 1, fillColor: POND_TONES.pad, fillOpacity: 0.9, interactive: false }).addTo(layer);
         });
-        for (const f of fish) {
-            fishes.push({
-                f,
-                body: L.polyline([[0, 0], [0, 0]], { color: f.color, weight: 3, opacity: 0.92, lineCap: 'round', interactive: false }).addTo(layer),
-                tail: L.polygon([[0, 0]], { stroke: false, fillColor: f.color, fillOpacity: 0.9, interactive: false }).addTo(layer),
-            });
-        }
         if (selected && onTransform) {
             ring.forEach((q, k) => {
                 const m = L.marker([q.lat, q.lng], { icon: PILLAR_HANDLE_ICON, draggable: true, zIndexOffset: 2100, keyboard: false, title: 'Drag this corner' });
@@ -2256,16 +2378,88 @@ function drawPonds(layer, frontLayer, ponds, { onSelect, selectedId, onMove, onT
         const map = layer._map;
         if (!map) return;
         for (const x of fishes) {
-            const at = fishAt(x.f, timeSec);
+            const f = x.f;
+            const at = fishAt(f, timeSec);
             const rad = (at.bearingDeg * Math.PI) / 180;
             const k = 1 / Math.cos((at.lat * Math.PI) / 180);
-            const pt = (m, side = 0) => [at.lat + (Math.cos(rad) * m - Math.sin(rad) * side) * M, at.lng + (Math.sin(rad) * m + Math.cos(rad) * side) * M * k];
-            const len = x.f.size;
-            x.body.setLatLngs([pt(-len * 0.3), pt(len * 0.4)]);
-            x.tail.setLatLngs([pt(-len * 0.3), pt(-len * 0.6, len * 0.22 * (1 + 0.3 * Math.sin(timeSec * 9))), pt(-len * 0.6, -len * 0.22)]);
-            // The body's width in pixels for a third of its length in metres, at this zoom.
-            const px = map.latLngToLayerPoint([at.lat, at.lng]).distanceTo(map.latLngToLayerPoint([at.lat + len * 0.32 * M, at.lng]));
-            x.body.setStyle({ weight: Math.max(1.5, px) });
+            // (forward, side) metres in the fish's own frame to a map point; `dx` shifts it (the shadow).
+            const pt = (fwd, side, dx = 0) => [
+                at.lat + (Math.cos(rad) * fwd - Math.sin(rad) * side) * M - dx * 0.6 * M,
+                at.lng + (Math.sin(rad) * fwd + Math.cos(rad) * side) * M * k + dx * M * k,
+            ];
+            const L0 = f.size;
+            const W = L0 * 0.19;
+            // A swimming body: a wave runs from head to tail, stronger towards the tail.
+            const beat = timeSec * (6 + Math.abs(f.speed) * 4) + f.phase;
+            const spine = (u) => L0 * 0.11 * u ** 1.6 * Math.sin(u * 5.2 - beat);
+            const fwdOf = (u) => L0 * (0.5 - u);
+            // Half width along the body (u: 0 nose, 1 tail root): a rounded head, widest just behind it, a slim tail stalk.
+            const halfW = (u) => (u < 0.28 ? W * Math.sqrt(1 - ((0.28 - u) / 0.28) ** 2) : W * (1 - 0.82 * ((u - 0.28) / 0.72) ** 1.25));
+            const outline = (dx = 0) => {
+                const left = [];
+                const right = [];
+                for (let s = 0; s <= 14; s += 1) {
+                    const u = s / 14;
+                    left.push(pt(fwdOf(u), spine(u) - halfW(u), dx));
+                    right.push(pt(fwdOf(u), spine(u) + halfW(u), dx));
+                }
+                return [...left, ...right.reverse()];
+            };
+            x.body.setLatLngs(outline());
+            x.shadow.setLatLngs(outline(0.12));
+            // A forked tail fin turned with the end of the body.
+            const root = { f: fwdOf(1), s: spine(1) };
+            const swing = Math.atan2(spine(1) - spine(0.9), L0 * 0.1);
+            const tailPt = (back, side) => pt(root.f - back * Math.cos(swing) - side * Math.sin(swing) * 0.3, root.s + side + back * Math.sin(swing));
+            x.tail.setLatLngs([tailPt(0, -halfW(1)), tailPt(L0 * 0.34, -L0 * 0.2), tailPt(L0 * 0.2, 0), tailPt(L0 * 0.34, L0 * 0.2), tailPt(0, halfW(1))]);
+            // Side fins behind the head, paddling.
+            const flap = 0.55 + 0.35 * Math.sin(beat * 1.5);
+            for (const [fin, sign] of [[x.finL, -1], [x.finR, 1]]) {
+                const u = 0.3;
+                const edge = spine(u) + sign * halfW(u) * 0.9;
+                fin.setLatLngs([pt(fwdOf(u), edge), pt(fwdOf(u) - L0 * 0.1, edge), pt(fwdOf(u) - L0 * 0.16, edge + sign * L0 * 0.15 * flap)]);
+            }
+            // Markings: rounded patches that ride the body's wave.
+            for (const { pt: p, shape } of x.patches) {
+                const r = p.r * L0;
+                const c = { f: fwdOf(p.u), s: spine(p.u) + p.side * halfW(p.u) * 0.6 };
+                const ring = [];
+                for (let a = 0; a < 8; a += 1) {
+                    const t = (a / 8) * Math.PI * 2;
+                    ring.push(pt(c.f + Math.cos(t) * r * 1.3, c.s + Math.sin(t) * Math.min(r, halfW(p.u) * 0.7)));
+                }
+                shape.setLatLngs(ring);
+            }
+            x.dorsal.setLatLngs([0.25, 0.35, 0.45, 0.55, 0.62].map((u) => pt(fwdOf(u), spine(u))));
+            const pxPerM = map.latLngToLayerPoint([at.lat, at.lng]).distanceTo(map.latLngToLayerPoint([at.lat + M, at.lng]));
+            // Eyes only once they are at least a pixel: Leaflet never draws a circle smaller, so further out
+            // the two merged into a black cap on the nose.
+            const eyeSeen = L0 * 0.028 * pxPerM >= 1;
+            x.eyes.forEach((eye, i) => {
+                eye.setLatLng(pt(fwdOf(0.09), spine(0.09) + (i ? 1 : -1) * halfW(0.09) * 0.62));
+                eye.setRadius(L0 * 0.028);
+                eye.setStyle({ fillOpacity: eyeSeen ? 0.95 : 0 });
+            });
+            // The dorsal line's width at this zoom: a twenty-fifth of the fish.
+            x.dorsal.setStyle({ weight: Math.max(0.8, L0 * 0.04 * pxPerM) });
+            // Breaking the surface now and then: two rings spreading out and fading, and drops thrown out early on.
+            const splash = pondSplash(f, timeSec);
+            x.rings.forEach((ring, i) => {
+                const p = splash ? splash.progress - i * 0.22 : -1;
+                if (p <= 0) { ring.setStyle({ opacity: 0 }); return; }
+                ring.setLatLng([splash.lat, splash.lng]);
+                ring.setRadius(0.1 + p * (0.9 + L0));
+                ring.setStyle({ opacity: 0.75 * (1 - p) });
+            });
+            x.drops.forEach((drop, i) => {
+                const p = splash ? splash.progress / 0.35 : 2;
+                if (p >= 1) { drop.setStyle({ fillOpacity: 0 }); return; }
+                const t = (i / x.drops.length) * Math.PI * 2 + f.phase;
+                const reach = 0.12 + p * 0.45;
+                drop.setLatLng([splash.lat + Math.cos(t) * reach * M, splash.lng + Math.sin(t) * reach * M * k]);
+                drop.setRadius(0.035 * (1 - p * 0.5));
+                drop.setStyle({ fillOpacity: 0.9 * (1 - p) });
+            });
         }
     };
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2303,8 +2497,11 @@ const OBJECT_TONES = { trunk: '#6b4a2e', bench: '#8b5a2b', benchSide: '#5f3c1d',
 //   arch    tall posts holding a signboard over the opening (its own text), a red tube-steel gate;
 //   twin    two walk-in entrances (male, female) under one rusty hip roof, split by a guard room,
 //           each with red barred swing gates.
-// Every style: a light threshold on the ground, the gate across the opening when closed (nothing when
-// open), and an optional guard house beside it.
+// Every style: a light threshold on the ground, the gate across the opening when closed (its two leaves
+// swung open inside the opening when open), and an optional guard house beside it.
+/** Longest a gate leaf is drawn swung open (m): a wide gate's leaves stop short of the way in. */
+const GATE_LEAF_MAX_M = 2.5;
+
 const GATE_TONES = {
     pillarLit: '#ece6d8', pillarShade: '#9b9485', cap: '#f6f1e6', edge: '#6f6a5f',
     whiteLit: '#f8f8f5', whiteShade: '#b9b9b2',
@@ -2414,8 +2611,28 @@ function drawGate25D(into, o, liftM, hit, outline, { sun = null, closed = false,
     // Framed: a post splits off a pedestrian gate at one end of a wide opening.
     const postU = style === 'framed' && W >= 3.6 ? half - 1.3 : null;
     const mainTo = postU !== null ? postU - 0.2 : half - 0.35;
-    // Open, the gate is out of sight (no leaf slid back along the wall). Twin: its own gates, below.
+    // Closed: the gate across the opening. Open (the usual): two leaves inside the opening, hinged on the
+    // pillars and swung in, at most GATE_LEAF_MAX_M long so a wide gate keeps clear of the way in.
+    // Twin: its own gates, below.
     if (closed && style !== 'twin') panel(-half + 0.35, mainTo, style === 'framed');
+    if (!closed && style !== 'twin') {
+        const u0 = -half + 0.35;
+        const len = Math.min((mainTo - u0) / 2, GATE_LEAF_MAX_M);
+        for (const [hingeU, sign] of [[u0, 1], [mainTo, -1]]) {
+            const hinge = P(hingeU, 0);
+            const tip = P(hingeU + sign * 0.15, len);
+            L.polygon([up(hinge, 0.08), up(tip, 0.08), up(tip, leafH), up(hinge, leafH)], {
+                color: red ? GATE_TONES.red : GATE_TONES.leaf, weight: 1.3,
+                fillColor: red ? GATE_TONES.redFill : GATE_TONES.leafFill, fillOpacity: 0.22, interactive: false,
+            }).addTo(into);
+            // Its bars, upright across the leaf.
+            const bars = Math.max(2, Math.round(len / 0.3));
+            for (let k = 1; k < bars; k += 1) {
+                const q = P(hingeU + sign * 0.15 * (k / bars), len * (k / bars));
+                L.polyline([up(q, 0.08), up(q, leafH)], { color: red ? GATE_TONES.red : GATE_TONES.leaf, weight: 0.8, opacity: 0.85, interactive: false }).addTo(into);
+            }
+        }
+    }
     if (postU !== null) {
         if (closed) panel(postU + 0.2, half - 0.35, true);
         else {

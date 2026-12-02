@@ -22,6 +22,8 @@ class ActivityLogController extends Controller
         $filters = $request->validate([
             'role' => ['nullable', Rule::in([...ActivityLog::ROLES, 'staff'])],
             'q' => 'nullable|string|max:100',
+            // Admins: only the students of one department (the courses it owns).
+            'department_id' => 'nullable|integer|exists:departments,id',
         ]);
         $user = $request->user();
 
@@ -36,6 +38,9 @@ class ActivityLogController extends Controller
             $query->whereIn('role', ['admin', 'faculty']);
         } elseif (! empty($filters['role'])) {
             $query->where('role', $filters['role']);
+        }
+        if ($user->isAdmin() && ! empty($filters['department_id'])) {
+            $query->where('role', 'student')->whereIn('course', Course::where('department_id', $filters['department_id'])->select('code'));
         }
         if (! empty($filters['q'])) {
             $like = '%'.str_replace(['%', '_'], ['\%', '\_'], $filters['q']).'%';

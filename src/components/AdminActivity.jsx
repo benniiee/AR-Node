@@ -15,6 +15,19 @@ const yearLabel = (n) => `${n}${['th', 'st', 'nd', 'rd'][n] || 'th'} year`;
 // Rows shown before the list scrolls inside its card; every row is this tall (ScrollWindow).
 const LIST_ROWS = { desktop: 10, phone: 6 };
 const ROW_H = { desktop: 64, phone: 84 };
+/**
+ * The page buttons for page `current` of `last`: the first, the last, and the pages next to the current
+ * one, with a gap (null) where pages are skipped: 1 … 4 5 6 … 12.
+ */
+export function pageList(current, last) {
+    const keep = new Set([1, last, current - 1, current, current + 1].filter((n) => n >= 1 && n <= last));
+    const out = [];
+    [...keep].sort((a, b) => a - b).forEach((n, i, all) => {
+        if (i > 0 && n - all[i - 1] > 1) out.push(null);
+        out.push(n);
+    });
+    return out;
+}
 const when = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 const CSS = `
@@ -51,7 +64,18 @@ const CSS = `
     .act-what { font-size: ${TYPE.sub}; color: ${C.text}; }
     .act-meta { display: block; margin-top: 2px; font-size: ${TYPE.desc}; color: ${C.muted}; }
     .act-empty { padding: 28px 8px; text-align: center; color: ${C.muted}; font-size: ${TYPE.sub}; line-height: 1.5; }
-    .act-more { display: flex; justify-content: center; padding-top: 12px; }
+    .act-dept { flex: 0 0 auto; width: auto; min-width: 180px; }
+    .act-pages { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; padding-top: 14px; }
+    .act-page-btn {
+        min-width: 40px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid ${C.fieldBorder};
+        background: ${C.field}; color: ${C.text}; font: inherit; font-size: ${TYPE.sub}; font-weight: 600;
+        font-variant-numeric: tabular-nums; cursor: pointer;
+    }
+    .act-page-btn:hover:not(:disabled) { background: ${C.surfaceHover}; }
+    .act-page-btn[aria-current="page"] { background: rgba(74, 222, 128, 0.14); border-color: rgba(74, 222, 128, 0.45); color: ${C.accent}; cursor: default; }
+    .act-page-btn:disabled:not([aria-current]) { opacity: 0.45; cursor: default; }
+    .act-page-btn:focus-visible { outline: 2px solid ${C.focus}; outline-offset: 2px; }
+    .act-page-gap { color: ${C.muted}; padding: 0 2px; }
     @media (max-width: 720px) {
         .act-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who time" "what what"; height: ${ROW_H.phone}px; align-content: center; }
         .act-time { grid-area: time; }
@@ -73,7 +97,16 @@ export default function AdminActivity({ isAdmin, fail }) {
     const [search, setSearch] = useState('');
     const [rows, setRows] = useState(null); // null = loading
     const [page, setPage] = useState({ current: 1, last: 1, total: 0 });
-    const [loadingMore, setLoadingMore] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    // Students of one department only (admins): the departments that own courses (students belong to a
+    // course), and the one chosen.
+    const [departments, setDepartments] = useState([]);
+    const [departmentId, setDepartmentId] = useState('');
+    useEffect(() => {
+        if (!isAdmin) return;
+        api.getDepartments().then((list) => setDepartments((list || []).filter((d) => d.courses_count > 0))).catch(() => {});
+    }, [isAdmin]);
+    const studentsOf = role === 'student' ? departmentId : '';
 
     // Typing settles before it asks the server.
     useEffect(() => {
@@ -83,20 +116,21 @@ export default function AdminActivity({ isAdmin, fail }) {
 
     const load = useCallback(async (pageNo) => {
         try {
-            const res = await api.getActivityLogs({ role, q: search, page: pageNo });
-            setRows((prev) => (pageNo === 1 ? res.data : [...(prev || []), ...res.data]));
+            const res = await api.getActivityLogs({ role, q: search, page: pageNo, departmentId: studentsOf });
+            setRows(res.data);
             setPage({ current: res.current_page, last: res.last_page, total: res.total });
         } catch (err) {
             if (pageNo === 1) setRows([]);
             fail(err.message);
         }
-    }, [role, search, fail]);
+    }, [role, search, studentsOf, fail]);
     useEffect(() => { setRows(null); load(1); }, [load]);
 
-    const more = async () => {
-        setLoadingMore(true);
-        await load(page.current + 1);
-        setLoadingMore(false);
+    const goTo = async (n) => {
+        if (n < 1 || n > page.last || n === page.current || loadingPage) return;
+        setLoadingPage(true);
+        await load(n);
+        setLoadingPage(false);
     };
 
     return (
@@ -129,6 +163,15 @@ export default function AdminActivity({ isAdmin, fail }) {
                                 ))}
                             </div>
                         )}
+                        {isAdmin && role === 'student' && (
+                            <select
+                                className="ui-select act-dept" value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}
+                                aria-label="Students of which department"
+                            >
+                                <option value="">All departments</option>
+                                {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                            </select>
+                        )}
                     </div>
                     {rows === null ? (
                         <p className="act-empty" role="status">Loading the activity log</p>
@@ -159,13 +202,21 @@ export default function AdminActivity({ isAdmin, fail }) {
                                     </li>
                                 ))}
                             </ScrollWindow>
-                            {page.current < page.last && (
-                                <div className="act-more">
-                                    <button type="button" className="ui-btn ui-btn-secondary" onClick={more} disabled={loadingMore}>
-                                        {loadingMore && <span className="btn-spin" aria-hidden="true" />}
-                                        {loadingMore ? 'Loading' : `Load more (${(page.total - rows.length).toLocaleString()} left)`}
-                                    </button>
-                                </div>
+                            {page.last > 1 && (
+                                <nav className="act-pages" aria-label="Pages" aria-busy={loadingPage}>
+                                    <button type="button" className="act-page-btn" onClick={() => goTo(page.current - 1)} disabled={page.current === 1 || loadingPage}>Previous</button>
+                                    {pageList(page.current, page.last).map((n, i) => (n === null
+                                        ? <span key={`gap-${i}`} className="act-page-gap" aria-hidden="true">…</span>
+                                        : (
+                                            <button
+                                                key={n} type="button" className="act-page-btn" aria-current={n === page.current ? 'page' : undefined}
+                                                aria-label={`Page ${n}`} onClick={() => goTo(n)} disabled={loadingPage && n !== page.current}
+                                            >
+                                                {n}
+                                            </button>
+                                        )))}
+                                    <button type="button" className="act-page-btn" onClick={() => goTo(page.current + 1)} disabled={page.current === page.last || loadingPage}>Next</button>
+                                </nav>
                             )}
                         </>
                     )}

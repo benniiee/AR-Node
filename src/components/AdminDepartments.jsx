@@ -114,6 +114,19 @@ const DEPT_CSS = `
         background: rgba(74, 222, 128, 0.12); border: 1px solid rgba(74, 222, 128, 0.35); color: ${C.accent};
         font-size: ${TYPE.desc}; font-weight: 700; }
     .acct-admins { margin-left: 2px; color: ${C.muted}; font-weight: 600; }
+    .acct-name-line { display: flex; align-items: baseline; min-width: 0; }
+    .acct-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .acct-name-line > .acct-you, .acct-name-line > .acct-rename-btn { flex: none; }
+    .acct-rename-btn { margin-left: 8px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: ${C.muted};
+        font: inherit; font-size: ${TYPE.desc}; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .acct-rename-btn:hover { color: ${C.white}; }
+    .acct-rename-btn:focus-visible { outline: 2px solid ${C.focus}; outline-offset: 1px; }
+    /* Renaming: the name field takes the role and department columns, on one line (rows have a fixed height). */
+    .acct-row.is-renaming .acct-text { grid-column: 1 / -1; }
+    .acct-row.is-renaming > .ui-select, .acct-row.is-renaming > .acct-remove { display: none; }
+    .acct-rename { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .acct-rename .ui-input { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+    .acct-rename .ui-btn { flex: none; }
     .acct-search { margin: 4px 0 4px; }
     .acct-groups { margin: 4px 0 8px; }
     .acct-groups .seg { width: 100%; }
@@ -291,7 +304,15 @@ export default function AdminDepartments({ departments, users, currentUser, onCh
             await api.updateUser(id, patch);
             await refresh();
             notify(doneMsg);
-        } catch (err) { fail(err.message); }
+            return true;
+        } catch (err) { fail(err.message); return false; }
+    };
+    // Renaming one account: its id and the name being typed (the log shows this name from then on).
+    const [renaming, setRenaming] = useState(null);
+    const saveName = async (e) => {
+        e.preventDefault();
+        if (!renaming || !renaming.name.trim()) return;
+        if (await updateUser(renaming.id, { name: renaming.name.trim() }, 'Name updated')) setRenaming(null);
     };
 
     return (
@@ -480,12 +501,30 @@ export default function AdminDepartments({ departments, users, currentUser, onCh
                                     const isLastAdmin = u.role === 'admin' && adminCount <= 1;
                                     const lockReason = isSelf ? 'You cannot change or remove your own account' : isLastAdmin ? 'At least one admin must remain' : undefined;
                                     return (
-                                        <div key={u.id} className="acct-row rise" role="listitem" style={{ '--i': Math.min(i, 8) }}>
+                                        <div key={u.id} className={`acct-row rise${renaming?.id === u.id ? ' is-renaming' : ''}`} role="listitem" style={{ '--i': Math.min(i, 8) }}>
                                             <div className="acct-text">
-                                                <div className="dept-name">
-                                                    {u.name}
-                                                    {isSelf && <span className="acct-you">You</span>}
-                                                </div>
+                                                {renaming?.id === u.id ? (
+                                                    <form className="acct-rename" onSubmit={saveName}>
+                                                        <input
+                                                            className="ui-input" autoFocus maxLength={255} aria-label={`New name for ${u.name}`}
+                                                            value={renaming.name} onChange={(e) => setRenaming({ id: u.id, name: e.target.value })}
+                                                            onKeyDown={(e) => { if (e.key === 'Escape') setRenaming(null); }}
+                                                        />
+                                                        <button type="submit" className="ui-btn ui-btn-primary ui-btn-sm" disabled={!renaming.name.trim()}>Save</button>
+                                                        <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setRenaming(null)}>Cancel</button>
+                                                    </form>
+                                                ) : (
+                                                    <div className="dept-name acct-name-line">
+                                                        <span className="acct-name">{u.name}</span>
+                                                        {isSelf && <span className="acct-you">You</span>}
+                                                        <button
+                                                            type="button" className="acct-rename-btn" aria-label={`Rename ${u.name}`}
+                                                            onClick={() => setRenaming({ id: u.id, name: u.name })}
+                                                        >
+                                                            Rename
+                                                        </button>
+                                                    </div>
+                                                )}
                                                 <div className="dept-sub acct-sub">
                                                     {u.email}
                                                     {(u.places || []).length > 0 && <> · Runs {u.places.map((pl) => pl.name).join(', ')}</>}

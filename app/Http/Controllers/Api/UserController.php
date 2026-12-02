@@ -84,7 +84,7 @@ class UserController extends Controller
     }
 
     /**
-     * Assign a role / department to a user (admin only).
+     * Rename a staff account, or assign its role / department (admin only).
      */
     public function update(Request $request, User $user): JsonResponse
     {
@@ -98,6 +98,8 @@ class UserController extends Controller
         }
 
         $validated = $request->validate([
+            // The person's own name: what the activity log and the accounts list show.
+            'name' => 'sometimes|required|string|max:255',
             'role' => 'sometimes|required|in:admin,faculty',
             'department_id' => 'nullable|exists:departments,id',
             'is_head' => 'sometimes|boolean',

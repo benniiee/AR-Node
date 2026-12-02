@@ -127,10 +127,23 @@ export function Sheet({ title, subtitle, onClose, children, footer, ariaLabel })
     );
 }
 
+/** Options a segmented control shows side by side; more than this scroll sideways. */
+const SEG_VISIBLE = 3;
+
 export function Segmented({ label, value, onChange, options }) {
     const index = Math.max(0, options.findIndex((o) => o.value === value));
+    const scrolls = options.length > SEG_VISIBLE;
+    const trackRef = useRef(null);
+    // The picked option stays in sight when the row scrolls.
+    useEffect(() => {
+        if (!scrolls) return;
+        trackRef.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }, [scrolls, index]);
     return (
-        <div className="seg" role="radiogroup" aria-label={label} style={{ '--seg-i': index, '--seg-n': options.length }}>
+        <div
+            ref={trackRef} className={`seg${scrolls ? ' seg-scroll' : ''}`} role="radiogroup" aria-label={label}
+            style={{ '--seg-i': index, '--seg-n': Math.min(options.length, SEG_VISIBLE) }}
+        >
             <span className="seg-thumb" aria-hidden="true" />
             {options.map((o) => (
                 <button

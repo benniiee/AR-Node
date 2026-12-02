@@ -106,6 +106,13 @@ const HEAD_ICON = L.divIcon({
     iconSize: [28, 28],
     iconAnchor: [14, 14],
 });
+// A point of a pond being drawn: blue like its outline, in the same large finger pad as a wall node.
+const POND_POINT_ICON = L.divIcon({
+    className: '',
+    html: `<div class="wall-node-pad"><div style="width:14px;height:14px;border-radius:50%;background:#0284c7;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.5);"></div></div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+});
 // A dragged or tapped wall node sticks to another wall node once it is
 // within this many screen pixels, so snapping feels the same at any zoom.
 const WALL_SNAP_PX = 16;
@@ -1182,18 +1189,31 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tool, objectKind, objectDraft, parkingCarType, borders]);
 
-    // The pond being drawn: its points and a dashed outline, closed back to the first point.
+    // The pond being drawn: a dashed outline, closed back to the first point, and its points, each one
+    // draggable to fix it (the outline follows while it moves) instead of undoing back to it.
     useEffect(() => {
         const map = mapInstance.current;
         if (!map || tool !== TOOL_OBJECTS || !pondPoints.length) return undefined;
         const draft = L.layerGroup().addTo(map);
         const latlngs = pondPoints.map((q) => [q.lat, q.lng]);
-        (pondPoints.length >= 3 ? L.polygon : L.polyline)(latlngs, {
+        const outline = (pondPoints.length >= 3 ? L.polygon : L.polyline)(latlngs, {
             color: '#38bdf8', weight: 2.5, dashArray: '6 5', fillColor: '#2f7fa3', fillOpacity: 0.35, interactive: false,
         }).addTo(draft);
-        for (const q of pondPoints) {
-            L.circleMarker([q.lat, q.lng], { radius: 5, color: '#ffffff', weight: 2, fillColor: '#0284c7', fillOpacity: 1, interactive: false }).addTo(draft);
-        }
+        pondPoints.forEach((q, k) => {
+            const handle = L.marker([q.lat, q.lng], {
+                icon: POND_POINT_ICON, draggable: true, bubblingMouseEvents: false, zIndexOffset: 1500, keyboard: false, title: 'Drag to move this point',
+            }).addTo(draft);
+            handle.on('drag', () => {
+                const at = handle.getLatLng();
+                outline.setLatLngs(latlngs.map((p, i) => (i === k ? [at.lat, at.lng] : p)));
+            });
+            handle.on('dragend', () => {
+                const at = handle.getLatLng();
+                setPondPoints((pts) => pts.map((p, i) => (i === k ? { lat: at.lat, lng: at.lng } : p)));
+            });
+            // A tap on a point is not a new point.
+            handle.on('click', (e) => L.DomEvent.stopPropagation(e));
+        });
         return () => { draft.remove(); };
     }, [tool, pondPoints]);
     const finishPond = async () => {

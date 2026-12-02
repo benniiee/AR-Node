@@ -310,6 +310,18 @@ export const INTERACTION_CSS = `
         transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
         -webkit-tap-highlight-color: transparent;
     }
+    /* More than three options (Segmented): three columns in view, the rest scroll sideways. The thumb
+       (sized by --seg-n = 3) scrolls with them, since it sits inside the scrolling track. */
+    .seg.seg-scroll {
+        grid-auto-columns: calc((100% - 6px) / 3); overflow-x: auto; overscroll-behavior-x: contain;
+        scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent;
+        -webkit-overflow-scrolling: touch;
+    }
+    /* A thin dark scrollbar, not the bright system one. */
+    .seg.seg-scroll::-webkit-scrollbar { height: 4px; }
+    .seg.seg-scroll::-webkit-scrollbar-track { background: transparent; }
+    .seg.seg-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 2px; }
+    .seg.seg-scroll > button { scroll-snap-align: start; }
     .seg > button:hover { color: #fff; }
     .seg > button:active { transform: scale(0.97); }
     .seg > button[aria-checked="true"] { color: #fff; }

@@ -107,6 +107,21 @@ class ActivityLogTest extends TestCase
         $this->getJson('/api/activity-logs?role=visitor')->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.role', 'visitor');
     }
 
+    public function test_admins_filter_students_by_department(): void
+    {
+        $ccs = Department::factory()->create();
+        Course::where('code', 'BSIT')->update(['department_id' => $ccs->id]);
+        $bsit = ActivityLog::factory()->studentLogin('BSIT')->create();
+        ActivityLog::factory()->studentLogin('BSN')->create();
+        ActivityLog::factory()->staffChange('admin')->create();
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $this->getJson("/api/activity-logs?role=student&department_id={$ccs->id}")->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $bsit->id);
+        $this->getJson('/api/activity-logs?role=student')->assertOk()->assertJsonPath('total', 2);
+        $this->getJson('/api/activity-logs?department_id=999')->assertUnprocessable()->assertJsonValidationErrors('department_id');
+    }
+
     public function test_department_staff_see_only_students_of_their_departments_courses(): void
     {
         $ccs = Department::factory()->create();

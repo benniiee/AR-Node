@@ -848,25 +848,55 @@ export function pondFish(o) {
     const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const rand = seededRandom((Number(o.seed) || Number(o.id) || 1) * 13 + 5);
     const count = Math.max(2, Math.min(9, Math.round(area / 12)));
-    const colors = ['#f97316', '#fb923c', '#f8fafc', '#facc15', '#ef4444'];
     const fish = [];
     for (let tries = 0; fish.length < count && tries < count * 40; tries += 1) {
         const e = minX + rand() * (maxX - minX);
         const n = minY + rand() * (maxY - minY);
         if (!insideRing(e, n, local)) continue;
-        // The loop's reach: well inside the edge, the fish's own length included.
-        const room = edgeDistance(e, n, local) - 0.45;
+        const size = 0.6 + rand() * 0.4;
+        // The loop's reach: well inside the edge, the fish's own half length (and its tail's swing) included.
+        const room = edgeDistance(e, n, local) - (size * 0.7 + 0.1);
         if (room < 0.25) continue;
         const r = Math.min(room, 0.6 + rand() * 2.4);
         const c = fromLocalMeters(lat0, lng0, e, n);
+        const coat = KOI[Math.floor(rand() * KOI.length)];
         fish.push({
             centre: { lat: c.latitude, lng: c.longitude },
             rx: r, ry: r * (0.45 + rand() * 0.4), tilt: rand() * Math.PI,
             speed: (0.35 + rand() * 0.5) * (rand() < 0.5 ? -1 : 1), phase: rand() * Math.PI * 2,
-            size: 0.35 + rand() * 0.25, color: colors[Math.floor(rand() * colors.length)],
+            size, color: coat.body, fin: coat.fin,
+            // Koi markings: where along the body (0 = nose, 1 = tail), how far to one side, and how big.
+            patches: coat.patch ? Array.from({ length: 1 + Math.floor(rand() * 2) }, () => ({
+                u: 0.22 + rand() * 0.38, side: (rand() - 0.5) * 0.8, r: 0.07 + rand() * 0.06, color: coat.patch,
+            })) : [],
+            // Every `surfaceEvery` seconds it breaks the surface: rings and a few drops (pondSplash).
+            surfaceEvery: 7 + rand() * 9, surfaceAt: rand() * 16,
         });
     }
     return fish;
+}
+
+/** Koi coats: body colour, the translucent fins, and the markings' colour (none: plain). */
+const KOI = [
+    { body: '#f97316', fin: '#fdba74', patch: '#f8fafc' },
+    { body: '#f8fafc', fin: '#e2e8f0', patch: '#dc2626' },
+    { body: '#facc15', fin: '#fde68a', patch: null },
+    { body: '#1f2937', fin: '#475569', patch: '#f97316' },
+    { body: '#ef4444', fin: '#fca5a5', patch: '#f8fafc' },
+    { body: '#fb923c', fin: '#fed7aa', patch: '#111827' },
+];
+
+/**
+ * A fish breaking the surface at `timeSec`: how far through its splash it is (0 to 1) and where it
+ * started, or null between splashes. A splash lasts SPLASH_SEC.
+ */
+export const SPLASH_SEC = 1.6;
+export function pondSplash(f, timeSec) {
+    const every = f.surfaceEvery || 10;
+    const since = (((timeSec + (f.surfaceAt || 0)) % every) + every) % every;
+    if (since > SPLASH_SEC) return null;
+    const at = fishAt(f, timeSec - since);
+    return { progress: since / SPLASH_SEC, lat: at.lat, lng: at.lng };
 }
 
 /**

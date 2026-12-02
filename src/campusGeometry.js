@@ -109,6 +109,35 @@ export function buildingAt(buildings, lat, lng) {
     return best;
 }
 
+/**
+ * Where a tap on the 2.5D map stands on the ground. A building is drawn raised: its roof sits
+ * `roofLiftDeg(b)` degrees of latitude north of its outline, and its front wall fills the strip
+ * between. So a tap on a roof or a wall means a spot inside that building's outline, `roofLiftDeg(b)`
+ * further south. When several buildings could be meant, the one nearest the viewer (furthest south,
+ * drawn on top) wins. Returns the ground point and the building, or null when the tap is on open
+ * ground (then the tap itself is the spot).
+ *
+ * @param {number} lat
+ * @param {number} lng
+ * @param {Array<{ polygon: Array<{lat:number,lng:number}> }>} buildings
+ * @param {(b: object) => number} roofLiftDeg
+ * @returns {{ lat: number, lng: number, building: object } | null}
+ */
+export function groundPointUnderTap(lat, lng, buildings, roofLiftDeg) {
+    let best = null;
+    let bestSouth = Infinity;
+    for (const b of buildings || []) {
+        const lift = Math.max(0, Number(roofLiftDeg(b)) || 0);
+        // The tap may be on the raised roof or wall (lifted point) or on the outline itself.
+        const groundLat = pointInPolygon(lat - lift, lng, b.polygon) ? lat - lift
+            : pointInPolygon(lat, lng, b.polygon) ? lat : null;
+        if (groundLat === null) continue;
+        const south = Math.min(...b.polygon.map((q) => q.lat));
+        if (south < bestSouth) { best = { lat: groundLat, lng, building: b }; bestSouth = south; }
+    }
+    return best;
+}
+
 function ringArea(points) {
     let area = 0;
     for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {

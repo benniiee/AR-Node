@@ -35,6 +35,7 @@ yarn-error.log
 /.vscode
 /.zed
 /.nova
+.docs
 .claude/settings.local.json
 .DS_Store
 Thumbs.db

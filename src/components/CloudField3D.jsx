@@ -53,13 +53,29 @@ const PANE_Z = 398;
 const TILT = 0.9;
 // Extra canvas around the viewport, so a cloud sliding in from the edge is never clipped.
 const MARGIN = 140;
-const RAIN_DROPS = 80;
+// Drops per cloud. A shower reads by its texture, not by a few long lines: many short streaks at
+// varied speeds, lengths and depths make the fall look like water instead of white hatching.
+const RAIN_DROPS = 140;
+// How high a cloud floats above its ground point, as a share of its width, on the same up-screen
+// lift the buildings use. Not to scale (a real cloud base is a kilometre up): high enough to clear
+// the tallest roof, low enough that cloud, shadow and shower read as one thing.
+const CLOUD_ALTITUDE = 0.5;
+// Blue-grey water: visible on the light map and on satellite, never white hatching.
+const RAIN_COLOR = 0x5d7391;
+const RAIN_RIPPLE = new THREE.Color(0x4a6584);
+// Drops drift west with the wind as they fall (the way the clouds drift): x per unit of fall.
+const RAIN_WIND = 0.16;
+// Ground rings per cloud (a landing drop takes the next one), their segments and their life.
+const RIPPLES = 28;
+const RIPPLE_SEGMENTS = 10;
+const RIPPLE_S = 0.45;
+// Cloud shadows lie on the ground, behind every cloud whatever its draw order.
+const GROUND_Z = -3000;
 // Share of the screen a cloud may cover before it starts thinning out, and where it is gone. A cloud
 // is drawn at its real width (55-110 m), so a deep zoom puts one overhead; capping its size instead
 // would make it swell and snap back during every pinch, so it fades rather than shrink.
 const CLOUD_OVERHEAD_SHARE = 0.55;
 const CLOUD_GONE_SHARE = 1.05;
-const RAIN_SPAN = 3.2;
 
 // Opacities sit at or near 1: a cumulus is a solid body, and translucent lobes showed their
 // own sphere edges through each other as grey rings. Only the weather thins one out.
@@ -68,7 +84,8 @@ const RAIN_SPAN = 3.2;
 const PALETTES = {
     clear: { color: 0xffffff, shade: 0xb4c4da, haze: 0xdfe9f7, opacity: 1, drift: 1, shadow: 0.14 },
     overcast: { color: 0xd9e0eb, shade: 0x8c99ac, haze: 0xd9e2ef, opacity: 1, drift: 1.2, shadow: 0.2 },
-    rain: { color: 0xacb8c9, shade: 0x6d7989, haze: 0xcdd8e7, opacity: 0.99, drift: 1.45, shadow: 0.26 },
+    // A rain cloud is a heavy grey with a lit top, not slate blue: blue read as a rock on the map.
+    rain: { color: 0xd3d7dd, shade: 0x737b86, haze: 0xd8dde4, opacity: 0.99, drift: 1.45, shadow: 0.34 },
     heat: { color: 0xfffaf0, shade: 0xd7c7a6, haze: 0xffe7bb, opacity: 0.97, drift: 0.7, shadow: 0.18 },
 };
 
@@ -131,6 +148,44 @@ function shadowTexture() {
     pool.addColorStop(1, 'rgba(18, 26, 42, 0)');
     ctx.fillStyle = pool;
     ctx.fillRect(0, 0, size, size);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+}
+
+/**
+ * The veil of a shower seen from a distance: soft at the sides, densest just under the cloud and
+ * thinning towards the ground, with a few faint fall lines in it. White, tinted by its material.
+ */
+function shaftTexture() {
+    const width = 64;
+    const height = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        return null;
+    }
+    const image = ctx.createImageData(width, height);
+    const rand = seededRandom(17);
+    const lines = Array.from({ length: 14 }, () => rand() * width);
+    for (let y = 0; y < height; y += 1) {
+        const down = y / (height - 1);
+        // Fade in under the cloud base, thin out towards the ground.
+        const vertical = Math.min(1, down * 8) * (1 - down * 0.55);
+        for (let x = 0; x < width; x += 1) {
+            const across = (x - width / 2) / (width / 2);
+            const side = Math.exp(-across * across * 2.6);
+            const streak = lines.some((lx) => Math.abs(lx - x) < 0.8) ? 0.35 : 0;
+            const k = (y * width + x) * 4;
+            image.data[k] = 255;
+            image.data[k + 1] = 255;
+            image.data[k + 2] = 255;
+            image.data[k + 3] = Math.round(255 * side * vertical * (0.65 + streak));
+        }
+    }
+    ctx.putImageData(image, 0, 0);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return texture;
@@ -360,6 +415,9 @@ export default function CloudField3D({ weather, mapRef }) {
             // Higher resolution sphere: 28×18 segments give smooth cauliflower bumps from the
             // noise displacement, while staying cheap enough for 18 clouds × ~8 lobes each.
             const sphere = new THREE.SphereGeometry(1, 28, 18);
+            // Shared by every cloud's rain shaft; the texture is drawn the first time it rains.
+            const rainPlane = new THREE.PlaneGeometry(1, 1);
+            let shaftMap = null;
             const seed = Math.floor(Math.random() * 4294967295) || 1;
             const reduceMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -437,32 +495,76 @@ export default function CloudField3D({ weather, mapRef }) {
                 cloud.shadow = shadow;
             }
 
-            // Rain is created the first time it is needed, then kept (faded out) for later.
+            // Rain is created the first time it is needed, then kept (faded out) for later. One group
+            // per cloud, hung from the cloud base: a soft shaft of falling water (the grey veil you see
+            // under a shower from a distance), streaks inside it, and rings where drops hit the ground.
             const ensureRain = (cloud) => {
                 if (cloud.rain) {
                     return;
                 }
                 const rand = seededRandom(cloud.spec.seed + 101);
-                const drops = new Float32Array(RAIN_DROPS * 4); // x, z, y, fall speed
-                const positions = new Float32Array(RAIN_DROPS * 6);
+                const water = new THREE.Color(RAIN_COLOR);
+                // Each drop: footprint x (-1..1), footprint depth (-1..1), how far it has fallen
+                // (0 at the cloud base, 1 on the ground), fall speed (share of the fall a second),
+                // streak length (shape units). Started part-way down, so a shower never begins as a row.
+                const drops = new Float32Array(RAIN_DROPS * 5);
+                const streakPositions = new Float32Array(RAIN_DROPS * 6);
+                const streakColors = new Float32Array(RAIN_DROPS * 8);
                 for (let i = 0; i < RAIN_DROPS; i += 1) {
-                    drops[i * 4] = (rand() - 0.5) * 1.1;
-                    drops[i * 4 + 1] = (rand() - 0.5) * 0.45;
-                    drops[i * 4 + 2] = -rand() * RAIN_SPAN;
-                    drops[i * 4 + 3] = 2.6 + rand() * 3.4;
+                    const at = i * 5;
+                    drops[at] = (rand() * 2 - 1) * 0.92;
+                    drops[at + 1] = rand() * 2 - 1;
+                    drops[at + 2] = rand();
+                    drops[at + 3] = 1.5 + rand() * 0.9;
+                    drops[at + 4] = 0.07 + rand() * 0.09;
+                    // Head of the streak solid, tail faded out: water trailing behind the drop. Nearer
+                    // drops (lower on screen, depth > 0) a little stronger than the far ones.
+                    const strength = 0.55 + (drops[at + 1] + 1) * 0.2;
+                    const c = i * 8;
+                    streakColors.set([water.r, water.g, water.b, strength, water.r, water.g, water.b, 0], c);
                 }
-                const geometry = new THREE.BufferGeometry();
-                geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                const streakGeometry = new THREE.BufferGeometry();
+                streakGeometry.setAttribute('position', new THREE.BufferAttribute(streakPositions, 3));
+                streakGeometry.setAttribute('color', new THREE.BufferAttribute(streakColors, 4));
+
+                // Ripples: a pool of ground rings, each a flat ellipse (the map's tilt) that widens and
+                // fades. A landing drop takes the next ring in the pool, so the pool size caps the cost.
+                const ripplePositions = new Float32Array(RIPPLES * RIPPLE_SEGMENTS * 6);
+                const rippleColors = new Float32Array(RIPPLES * RIPPLE_SEGMENTS * 8);
+                const rippleGeometry = new THREE.BufferGeometry();
+                rippleGeometry.setAttribute('position', new THREE.BufferAttribute(ripplePositions, 3));
+                rippleGeometry.setAttribute('color', new THREE.BufferAttribute(rippleColors, 4));
+                const ripples = new Float32Array(RIPPLES * 3).fill(-1); // x, y, age (-1 = idle)
+
                 const material = new THREE.LineBasicMaterial({
-                    color: 0xbed7ff, transparent: true, opacity: 0, depthWrite: false,
+                    vertexColors: true, transparent: true, opacity: 0, depthWrite: false,
                 });
-                const lines = new THREE.LineSegments(geometry, material);
-                lines.frustumCulled = false;
-                scene.add(lines);
-                cloud.rain = lines;
-                cloud.rainGeometry = geometry;
-                cloud.rainMaterial = material;
-                cloud.drops = drops;
+                const group = new THREE.Group();
+                if (!shaftMap) {
+                    shaftMap = shaftTexture();
+                }
+                const shaftMaterial = shaftMap ? new THREE.MeshBasicMaterial({
+                    map: shaftMap, color: RAIN_COLOR, transparent: true, opacity: 0, depthWrite: false,
+                }) : null;
+                if (shaftMaterial) {
+                    const shaft = new THREE.Mesh(rainPlane, shaftMaterial);
+                    const fall = cloud.shape.span * CLOUD_ALTITUDE;
+                    // Slightly wider than the footprint and leaning with the wind, like the streaks.
+                    shaft.position.set(-RAIN_WIND * fall * 0.5, -fall * 0.5, -0.2);
+                    shaft.scale.set(cloud.shape.span * 0.82, fall + cloud.shape.span * 0.1, 1);
+                    shaft.rotation.z = -Math.atan(RAIN_WIND);
+                    group.add(shaft);
+                }
+                for (const geometry of [streakGeometry, rippleGeometry]) {
+                    const lines = new THREE.LineSegments(geometry, material);
+                    lines.frustumCulled = false;
+                    group.add(lines);
+                }
+                scene.add(group);
+                Object.assign(cloud, {
+                    rain: group, rainMaterial: material, shaftMaterial,
+                    rainGeometry: streakGeometry, rippleGeometry, drops, ripples, rippleNext: 0,
+                });
             };
 
             // Without a canvas texture there is no sun at all: never a plain white sprite.
@@ -562,27 +664,86 @@ export default function CloudField3D({ weather, mapRef }) {
                 cloud.lng = regionEast + rand() * regionSpanLng * 0.08;
             };
 
-            const updateRain = (cloud, dt) => {
-                const { drops, rainGeometry, shape } = cloud;
-                const positions = rainGeometry.attributes.position.array;
-                const halfSpan = shape.span * 0.42;
+            // The shower in 2.5D: every drop falls down-screen from the cloud's flat base to the cloud's
+            // own ground point (the same up-screen lift the buildings use), drifting a little west with
+            // the wind, and lands inside the footprint under the cloud as a ring. Nothing falls past the
+            // ground, so the rain reads as a column under its cloud, not as a curtain across the map.
+            // `fall` is the cloud's altitude in shape units; `dt` 0 just redraws (reduced motion).
+            const updateRain = (cloud, dt, fall) => {
+                const { drops, ripples, rainGeometry, rippleGeometry, shape } = cloud;
+                const streaks = rainGeometry.attributes.position.array;
+                const halfSpan = shape.span * 0.36;
+                const footDepth = shape.span * 0.11 * TILT;
                 for (let i = 0; i < RAIN_DROPS; i += 1) {
-                    drops[i * 4 + 2] -= drops[i * 4 + 3] * dt;
-                    if (drops[i * 4 + 2] < -RAIN_SPAN) {
-                        drops[i * 4 + 2] = 0;
+                    const at = i * 5;
+                    drops[at + 2] += drops[at + 3] * dt;
+                    const footX = drops[at] * halfSpan * Math.sqrt(1 - drops[at + 1] * drops[at + 1] * 0.5);
+                    const footY = -drops[at + 1] * footDepth; // nearer the viewer = lower on screen
+                    if (drops[at + 2] >= 1) {
+                        // Landed: a ring where it hit, and the drop leaves the cloud base again
+                        // somewhere else, so the fall never repeats as a fixed set of columns.
+                        const r = cloud.rippleNext * 3;
+                        cloud.rippleNext = (cloud.rippleNext + 1) % RIPPLES;
+                        ripples[r] = footX - RAIN_WIND * fall;
+                        ripples[r + 1] = footY - fall;
+                        ripples[r + 2] = 0;
+                        drops[at] = (Math.random() * 2 - 1) * 0.92;
+                        drops[at + 1] = Math.random() * 2 - 1;
+                        drops[at + 2] -= 1;
                     }
-                    const x = drops[i * 4] * halfSpan;
-                    const y = drops[i * 4 + 2];
-                    const z = drops[i * 4 + 1] + 0.3;
-                    const at = i * 6;
-                    positions[at] = x;
-                    positions[at + 1] = y;
-                    positions[at + 2] = z;
-                    positions[at + 3] = x + 0.12; // a slight lean, as if blown
-                    positions[at + 4] = y + 0.42;
-                    positions[at + 5] = z;
+                    const fallen = drops[at + 2] * fall;
+                    const z = 0.3 + drops[at + 1];
+                    const x = footX - RAIN_WIND * fallen;
+                    const y = footY - fallen;
+                    const len = Math.min(drops[at + 4], fallen);
+                    const p = i * 6;
+                    streaks[p] = x;
+                    streaks[p + 1] = y;
+                    streaks[p + 2] = z;
+                    streaks[p + 3] = x + RAIN_WIND * len;
+                    streaks[p + 4] = y + len;
+                    streaks[p + 5] = z;
                 }
                 rainGeometry.attributes.position.needsUpdate = true;
+
+                const ring = rippleGeometry.attributes.position.array;
+                const ringColors = rippleGeometry.attributes.color.array;
+                const water = RAIN_RIPPLE;
+                for (let r = 0; r < RIPPLES; r += 1) {
+                    let age = ripples[r * 3 + 2];
+                    if (age >= 0) {
+                        age += dt;
+                        ripples[r * 3 + 2] = age >= RIPPLE_S ? -1 : age;
+                    }
+                    const s = age >= 0 && age < RIPPLE_S ? age / RIPPLE_S : -1;
+                    const rx = s >= 0 ? shape.span * (0.008 + s * 0.03) : 0;
+                    const ry = rx * 0.42;
+                    const alpha = s >= 0 ? (1 - s) * 0.6 : 0;
+                    const cx = ripples[r * 3];
+                    const cy = ripples[r * 3 + 1];
+                    for (let k = 0; k < RIPPLE_SEGMENTS; k += 1) {
+                        const a0 = (k / RIPPLE_SEGMENTS) * Math.PI * 2;
+                        const a1 = ((k + 1) / RIPPLE_SEGMENTS) * Math.PI * 2;
+                        const p = (r * RIPPLE_SEGMENTS + k) * 6;
+                        ring[p] = cx + Math.cos(a0) * rx;
+                        ring[p + 1] = cy + Math.sin(a0) * ry;
+                        ring[p + 2] = 0.3;
+                        ring[p + 3] = cx + Math.cos(a1) * rx;
+                        ring[p + 4] = cy + Math.sin(a1) * ry;
+                        ring[p + 5] = 0.3;
+                        const c = (r * RIPPLE_SEGMENTS + k) * 8;
+                        ringColors[c] = water.r;
+                        ringColors[c + 1] = water.g;
+                        ringColors[c + 2] = water.b;
+                        ringColors[c + 3] = alpha;
+                        ringColors[c + 4] = water.r;
+                        ringColors[c + 5] = water.g;
+                        ringColors[c + 6] = water.b;
+                        ringColors[c + 7] = alpha;
+                    }
+                }
+                rippleGeometry.attributes.position.needsUpdate = true;
+                rippleGeometry.attributes.color.needsUpdate = true;
             };
 
             let raf = 0;
@@ -674,11 +835,15 @@ export default function CloudField3D({ weather, mapRef }) {
                     const unit = cloud.px / cloud.shape.span;
                     // Straight west at a steady height: a cloud keeps its latitude and its line on
                     // the map, with no bobbing and no drifting off course.
+                    // baseY is the ground under the cloud (where its shadow and its rain land);
+                    // the body floats CLOUD_ALTITUDE of its width above it, up-screen.
                     const baseY = height - pointY;
+                    const altitude = cloud.px * CLOUD_ALTITUDE;
+                    const cloudY = baseY + altitude;
                     const onScreen = pointX + cloud.px / 2 > 0
                         && pointX - cloud.px / 2 < width
-                        && baseY > -20
-                        && baseY - cloud.shape.height * unit * TILT < height + 20;
+                        && cloudY + cloud.shape.height * unit * TILT > -20
+                        && baseY - cloud.px * 0.1 < height + 20;
 
                     cloud.group.visible = onScreen;
                     if (cloud.rain) {
@@ -693,7 +858,10 @@ export default function CloudField3D({ weather, mapRef }) {
 
                     // 2.5D: the cluster rises straight up-screen from its ground point (the same
                     // north lift the buildings use) and is squashed to the map's tilt.
-                    cloud.group.position.set(pointX, baseY, -1 - cloud.spec.depth * 4);
+                    // Draw order by ground point: a cloud lower on screen is nearer the viewer, so it
+                    // covers the clouds (and the showers) behind it, the way the buildings layer.
+                    const nearZ = -baseY * 0.5 - cloud.spec.depth;
+                    cloud.group.position.set(pointX, cloudY, nearZ);
                     cloud.group.scale.set(unit, unit * TILT, unit * 0.9);
 
                     // Distant clouds sit a little further into the haze than near ones.
@@ -718,7 +886,7 @@ export default function CloudField3D({ weather, mapRef }) {
                         cloud.shadow.position.set(
                             pointX - cloud.px * 0.04 + sunState.awayEast * reach,
                             baseY - cloud.px * 0.06 + sunState.awayNorth * reach,
-                            -7,
+                            GROUND_Z,
                         );
                         cloud.shadow.scale.set(cloud.px * 0.95, cloud.px * 0.32, 1);
                     }
@@ -727,14 +895,16 @@ export default function CloudField3D({ weather, mapRef }) {
                         ensureRain(cloud);
                     }
                     if (cloud.rain && cloud.rainMaterial) {
-                        cloud.rainMaterial.opacity += ((0.34 + cloud.spec.depth * 0.28) * (current === 'rain' ? 1 : 0) - cloud.rainMaterial.opacity) * ease;
+                        cloud.rainMaterial.opacity += ((0.55 + cloud.spec.depth * 0.2) * (current === 'rain' ? 1 : 0) * (1 - overhead) - cloud.rainMaterial.opacity) * ease;
                         cloud.rain.visible = cloud.rainMaterial.opacity > 0.01;
+                        if (cloud.shaftMaterial) {
+                            cloud.shaftMaterial.opacity = cloud.rainMaterial.opacity * 0.42;
+                        }
                         if (cloud.rain.visible) {
-                            cloud.rain.position.set(pointX, baseY, -0.6);
+                            // Hung from the cloud base, so its shower ends on the cloud's ground point.
+                            cloud.rain.position.set(pointX, cloudY, nearZ + 0.4);
                             cloud.rain.scale.setScalar(unit);
-                            if (animate) {
-                                updateRain(cloud, dt);
-                            }
+                            updateRain(cloud, dt * animate, altitude / unit);
                         }
                     }
                 }
@@ -747,7 +917,7 @@ export default function CloudField3D({ weather, mapRef }) {
                     sunMaterial.opacity += ((current === 'heat' ? 1 : 0) - sunMaterial.opacity) * ease;
                     sun.visible = sunMaterial.opacity > 0.01;
                     if (sun.visible) {
-                        sun.position.set(width * 0.8, height * 0.82, -30);
+                        sun.position.set(width * 0.8, height * 0.82, GROUND_Z - 200);
                         sun.scale.setScalar(Math.min(width, height) * 0.55);
                         sunMaterial.rotation = time * 0.035 * animate;
                     }
@@ -802,8 +972,18 @@ export default function CloudField3D({ weather, mapRef }) {
                     if (cloud.rainMaterial) {
                         cloud.rainMaterial.dispose();
                     }
+                    if (cloud.rippleGeometry) {
+                        cloud.rippleGeometry.dispose();
+                    }
+                    if (cloud.shaftMaterial) {
+                        cloud.shaftMaterial.dispose();
+                    }
                 }
                 sphere.dispose();
+                rainPlane.dispose();
+                if (shaftMap) {
+                    shaftMap.dispose();
+                }
                 if (shadowMaterial) {
                     shadowMaterial.dispose();
                 }

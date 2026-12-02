@@ -33,6 +33,7 @@ import {
 import { arrowsAlong, startBearing } from './routeArrows.js';
 import { appearanceOf, roofLayers, roofColorOf, BAY_M } from './buildingAppearance.js';
 import { isDue } from './framePacing.js';
+import { walkAlong, WALK_STEP_M, CARRY_STEP_M } from './workerGait.js';
 import {
     sunPosition, shadowRings, buildingHeightM, shadowOpacity, penumbraLayers, shadowColor,
     roofLiftM, visibleWalls, wallLight, insetPolygon, parapetShadowQuads, edgesWithNormals, roofLight,
@@ -570,6 +571,20 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
     }
     const cranes = layer._cranes;
     const reduce = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (cranes?.length && reduce && typeof window !== 'undefined') {
+        // Reduced motion: everything holds still, but the workers still re-size with the zoom.
+        let map = null;
+        const still = () => { if (layer._map) for (const update of cranes) update(0); };
+        const attach = () => { map = layer._map; map?.on('zoomend', still); still(); };
+        if (layer._map) attach(); else layer.once('add', attach);
+        const stop = () => {
+            map?.off('zoomend', still);
+            layer.off('add', attach);
+            layer.off('remove', stop);
+        };
+        layer.on('remove', stop);
+        layer._stopCranes = stop;
+    }
     if (cranes?.length && !reduce && typeof window !== 'undefined') {
         let raf = 0;
         let lastTick = -Infinity;
@@ -949,29 +964,52 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
     for (let i = 0; i < 3; i += 1) box(move(move(base, front.normalDeg, 2.4), across, -3 - i * 1.5), 0.8);
 
     if (withWorkers) {
-        const mkLine = (color, weight, opacity = 1) => L.polyline([], {
-            color, weight, opacity, interactive: false, lineCap: 'round', lineJoin: 'round',
+        // Each worker is a small person, not a stick figure: limbs and torso are strokes whose width
+        // follows the zoom (fixed pixel widths read as twigs up close and as specks further out),
+        // with trousers and boots, hands, a reflective two-band vest, a helmet whose peak shows the
+        // way he faces, and a soft contact shadow, so he stands on the ground instead of floating.
+        const mkLine = (color, opacity = 1) => L.polyline([], {
+            color, weight: 1, opacity, interactive: false, lineCap: 'round', lineJoin: 'round',
         }).addTo(layer);
-        const mkDot = (radius, fillColor, color = '#18181b', weight = 0.7) => L.circleMarker([0, 0], {
-            radius, color, weight, fillColor, fillOpacity: 1, interactive: false,
+        const mkDot = (fillColor, color = fillColor, fillOpacity = 1) => L.circleMarker([0, 0], {
+            radius: 1, color, weight: 0.6, fillColor, fillOpacity, interactive: false,
         }).addTo(layer);
+        const SKIN = ['#c68e63', '#a8724c', '#d9a77f', '#8d5a3b'];
+        const TROUSERS = ['#1f3a5f', '#3f3f46', '#4b5563', '#28364d'];
 
         const workers25D = [];
+        const lineLengthM = (p, q) => Math.hypot((q.lat - p.lat) * 111320, (q.lng - p.lng) * 111320 * (kLng || 1));
         const addWorker25D = ({ vest = '#f97316', helmet = '#facc15', shirt = '#334155', action = 'walk', ...anim }) => {
-            const legL = mkLine('#1e293b', 2.4);
-            const legR = mkLine('#1e293b', 2.4);
-            const torso = mkLine(vest, 4.6);
-            const stripe = mkLine('#e2e8f0', 4.6, 0.85);
-            const armL = mkLine(shirt, 2.0);
-            const armR = mkLine(shirt, 2.0);
-            const head = mkDot(2.3, '#d2a27c', '#1e293b', 0.5);
-            const hat = mkDot(2.9, helmet, '#3b2f05', 0.7);
-            const prop = action === 'carry' ? mkLine('#b3ada2', 4.8)
-                : action === 'lunch' ? { cup: mkDot(1.7, '#f8fafc', '#3f2312', 0.8), bread: mkDot(1.8, '#d97706', '#78350f', 0.7) }
-                    : null;
+            const skin = SKIN[Math.floor(rand() * SKIN.length)];
+            const pants = TROUSERS[Math.floor(rand() * TROUSERS.length)];
+            // Drawn back to front: shadow, legs and boots, body, arms and hands, head, helmet, load.
+            const shadow = L.circleMarker([0, 0], {
+                radius: 2, stroke: false, fillColor: '#0f172a', fillOpacity: 0.24, interactive: false,
+            }).addTo(layer);
+            const parts = {
+                shadow,
+                legL: mkLine(pants), legR: mkLine(pants),
+                bootL: mkLine('#3b2a1a'), bootR: mkLine('#3b2a1a'),
+                torso: mkLine(vest),
+                // Flat-ended, so each reflective band stays a thin band instead of a round blob.
+                stripeA: mkLine('#e5e7eb', 0.9).setStyle({ lineCap: 'butt' }),
+                stripeB: mkLine('#e5e7eb', 0.9).setStyle({ lineCap: 'butt' }),
+                armL: mkLine(shirt), armR: mkLine(shirt),
+                handL: mkDot(skin), handR: mkDot(skin),
+                head: mkDot(skin, '#3f2a1d'),
+                hat: mkDot(helmet, mixHex(helmet, '#000000', 0.45)),
+                brim: mkLine(mixHex(helmet, '#000000', 0.18)),
+            };
+            const prop = action === 'carry' ? mkLine('#b3ada2')
+                : action === 'hammer' ? { handle: mkLine('#8a5a2b'), head: mkLine('#52525b') }
+                    : action === 'shovel' ? { handle: mkLine('#9a6b3f'), blade: mkLine('#71717a') }
+                        : action === 'lunch' ? { cup: mkDot('#f8fafc', '#3f2312'), bread: mkDot('#d97706', '#78350f') }
+                            : null;
             workers25D.push({
-                action, phase: rand() * Math.PI * 2,
-                legL, legR, torso, stripe, armL, armR, head, hat, prop, ...anim,
+                action, phase: rand() * Math.PI * 2, pace: 0.82 + rand() * 0.36,
+                // The line, measured once: a walker paces it at `speed` metres a second (workerGait.js).
+                lenM: anim.a && anim.b ? lineLengthM(anim.a, anim.b) : 0,
+                ...parts, prop, ...anim,
             });
         };
 
@@ -981,90 +1019,258 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
         const midPt = (p, q, k) => ({ lat: p.lat + (q.lat - p.lat) * k, lng: p.lng + (q.lng - p.lng) * k });
 
         // 1 & 2. Walking in other parts of the building (upper open slab).
-        addWorker25D({ action: 'walk', a: midPt(cPt, w0.a, 0.45), b: midPt(cPt, w0.b, 0.45), hBase: slabH, speed: 0.4 });
-        addWorker25D({ action: 'walk', vest: '#eab308', a: midPt(cPt, w1.a, 0.4), b: midPt(cPt, w1.b, 0.4), hBase: slabH, speed: 0.34 });
+        addWorker25D({ action: 'walk', a: midPt(cPt, w0.a, 0.45), b: midPt(cPt, w0.b, 0.45), hBase: slabH, speed: 1.0 });
+        addWorker25D({ action: 'walk', vest: '#eab308', a: midPt(cPt, w1.a, 0.4), b: midPt(cPt, w1.b, 0.4), hBase: slabH, speed: 0.92 });
         // 3 & 4. Walking along different ground sides.
-        addWorker25D({ action: 'walk', a: move(along(front, 0.12), front.normalDeg, 2.1), b: move(along(front, 0.52), front.normalDeg, 2.1), hBase: 0, speed: 0.45 });
-        addWorker25D({ action: 'walk', vest: '#eab308', a: move(along(w1, 0.18), w1.normalDeg, 2.2), b: move(along(w1, 0.82), w1.normalDeg, 2.2), hBase: 0, speed: 0.38 });
-        // 5 & 6. Carrying hollow blocks from pallets to the wall.
-        addWorker25D({ action: 'carry', helmet: '#f97316', a: move(move(base, front.normalDeg, 1.5), across, -2.5), b: move(along(front, 0.48), front.normalDeg, 1.7), hBase: 0, speed: 0.32 });
-        addWorker25D({ action: 'carry', vest: '#eab308', a: move(move(base, front.normalDeg, 2.6), across, -4.0), b: move(along(front, 0.28), front.normalDeg, 1.7), hBase: 0, speed: 0.28 });
+        addWorker25D({ action: 'walk', a: move(along(front, 0.12), front.normalDeg, 2.1), b: move(along(front, 0.52), front.normalDeg, 2.1), hBase: 0, speed: 1.1 });
+        addWorker25D({ action: 'walk', vest: '#eab308', a: move(along(w1, 0.18), w1.normalDeg, 2.2), b: move(along(w1, 0.82), w1.normalDeg, 2.2), hBase: 0, speed: 1.0 });
+        // 5 & 6. Carrying hollow blocks from the pallets (end a) to the wall (end b).
+        addWorker25D({ action: 'carry', helmet: '#f97316', a: move(move(base, front.normalDeg, 1.5), across, -2.5), b: move(along(front, 0.48), front.normalDeg, 1.7), hBase: 0, speed: 0.72 });
+        addWorker25D({ action: 'carry', vest: '#eab308', a: move(move(base, front.normalDeg, 2.6), across, -4.0), b: move(along(front, 0.28), front.normalDeg, 1.7), hBase: 0, speed: 0.64 });
         // 7. Thinking (white-helmet foreman).
         addWorker25D({ action: 'think', vest: '#eab308', helmet: '#f8fafc', shirt: '#1e3a8a', pos: move(move(base, front.normalDeg, 0.8), across, -1.2), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
         // 8. Looking up at the building.
         addWorker25D({ action: 'inspect', pos: move(along(front, 0.72), front.normalDeg, 3.6), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
         // 9. Drinking coffee & eating bread/lunch beside the pallets.
         addWorker25D({ action: 'lunch', shirt: '#475569', pos: move(move(base, front.normalDeg, 1.8), across, -4.6), bearing: (front.normalDeg + 210) % 360, hBase: 0 });
+        // 10. One trade that changes from site to site, so no two sites move alike.
+        const crew = Number(b.id) || 1;
+        if (crew % 3 === 0) {
+            addWorker25D({ action: 'hammer', pos: move(along(front, 0.62), front.normalDeg, 1.3), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
+        } else if (crew % 3 === 1) {
+            addWorker25D({ action: 'shovel', vest: '#eab308', pos: move(along(front, 0.3), front.normalDeg, 3.2), bearing: front.normalDeg, hBase: 0 });
+        } else {
+            addWorker25D({
+                action: 'climb', vest: '#eab308', pos: move(along(front, 0.9), front.normalDeg, 0.55),
+                bearing: (front.normalDeg + 180) % 360, hBase: 0, climb: Math.min(2.6, Math.max(1.6, H * 0.55)),
+            });
+        }
+        // 11. Signalling the crane.
+        addWorker25D({ action: 'wave', helmet: '#f8fafc', pos: move(move(base, front.normalDeg, -0.6), across, 2.4), bearing: (front.normalDeg + 180) % 360, hBase: 0 });
+
+        // Stroke widths as shares of how tall a person is drawn at this zoom (1.7 m on the 2.5D
+        // lift), with a floor so a far-out worker is still a readable dot of colour.
+        const SIZES = {
+            leg: [0.075, 1.4], boot: [0.085, 1.6], torso: [0.2, 3], arm: [0.056, 1.1], hand: [0.03, 0.9],
+            head: [0.064, 1.6], hat: [0.074, 1.9], brim: [0.034, 0.8], shadow: [0.13, 2.4],
+            block: [0.15, 2.6], handle: [0.026, 0.9], tool: [0.06, 1.4], cup: [0.034, 1], bread: [0.04, 1.1],
+        };
+        let sizedFor = 0;
+        const resize = () => {
+            const map = layer._map;
+            if (!map) return;
+            const personPx = map.latLngToLayerPoint(at(cPt, 1.7)).distanceTo(map.latLngToLayerPoint(at(cPt, 0)));
+            if (!(personPx > 0) || Math.abs(personPx - sizedFor) < sizedFor * 0.02) return;
+            sizedFor = personPx;
+            const px = (key) => Math.max(SIZES[key][1], SIZES[key][0] * personPx);
+            for (const w of workers25D) {
+                for (const part of [w.legL, w.legR]) part.setStyle({ weight: px('leg') });
+                for (const part of [w.bootL, w.bootR]) part.setStyle({ weight: px('boot') });
+                for (const part of [w.torso, w.stripeA, w.stripeB]) part.setStyle({ weight: px('torso') });
+                for (const part of [w.armL, w.armR]) part.setStyle({ weight: px('arm') });
+                w.handL.setRadius(px('hand'));
+                w.handR.setRadius(px('hand'));
+                w.head.setRadius(px('head'));
+                w.hat.setRadius(px('hat'));
+                w.brim.setStyle({ weight: px('brim') });
+                w.shadow.setRadius(px('shadow'));
+                if (w.action === 'carry') w.prop.setStyle({ weight: px('block') });
+                if (w.action === 'hammer') { w.prop.handle.setStyle({ weight: px('handle') }); w.prop.head.setStyle({ weight: px('tool') }); }
+                if (w.action === 'shovel') { w.prop.handle.setStyle({ weight: px('handle') }); w.prop.blade.setStyle({ weight: px('tool') }); }
+                if (w.action === 'lunch') { w.prop.cup.setRadius(px('cup')); w.prop.bread.setRadius(px('bread')); }
+            }
+        };
 
         const updateWorkers = (timeSec) => {
+            resize();
             for (const w of workers25D) {
                 const t = timeSec + w.phase;
                 let pos = w.pos;
+                const pace = w.pace || 1;
                 let bearing = w.bearing || 0;
                 let stride = 0;
+                let lean = 0;    // shoulders pushed forward of the hips (a walker leans into the step)
+                let rise = 0;    // climbing
+                let crouch = 0;  // hips dropping under a load, over a shovel, or to pick something up
+                let loaded = false;
+                let reach = 0;   // carriers: 1 = hands down at the ground (picking up / setting down)
                 if (w.action === 'walk' || w.action === 'carry') {
-                    const mix = (Math.sin(t * w.speed) + 1) * 0.5;
-                    const dir = Math.cos(t * w.speed) >= 0 ? 1 : -1;
+                    // Paced in metres a second, and his legs keep step with the ground he covers, so a
+                    // worker walks across the site instead of sprinting it. He stops at each end: a
+                    // carrier to set his block down at the wall or pick the next one up at the pallet,
+                    // a walker just long enough to turn round on the spot (workerGait.js).
+                    const carry = w.action === 'carry';
+                    const gait = walkAlong(t, (w.speed || 1) * pace, w.lenM, carry ? CARRY_STEP_M : WALK_STEP_M, carry ? 1.6 : 0.7);
+                    const mix = gait.along;
                     pos = { lat: w.a.lat + (w.b.lat - w.a.lat) * mix, lng: w.a.lng + (w.b.lng - w.a.lng) * mix };
-                    const dLat = (w.b.lat - w.a.lat) * dir * 111320;
-                    const dLng = (w.b.lng - w.a.lng) * dir * 111320 * (kLng || 1);
+                    const dLat = (w.b.lat - w.a.lat) * gait.dir * 111320;
+                    const dLng = (w.b.lng - w.a.lng) * gait.dir * 111320 * (kLng || 1);
                     bearing = (Math.atan2(dLng, dLat) * 180) / Math.PI;
-                    stride = Math.sin(t * 5.2);
+                    stride = Math.sin(gait.cycle);
+                    lean = carry && gait.dir === 1 ? -0.04 : 0.06;
+                    if (gait.pause >= 0) {
+                        const p = gait.pause;
+                        // Turning round in the last part of the stop, with a couple of small steps.
+                        const turnFrom = carry ? 0.62 : 0;
+                        const turn = p > turnFrom ? (p - turnFrom) / (1 - turnFrom) : 0;
+                        const eased = turn * turn * (3 - 2 * turn);
+                        bearing += 180 * eased;
+                        stride = turn > 0 && turn < 1 ? Math.sin(turn * Math.PI * 2) * 0.35 : 0;
+                        lean = 0;
+                        if (carry) {
+                            // Bend down and come back up over the first part of the stop.
+                            const bend = p < turnFrom ? Math.sin((p / turnFrom) * Math.PI) : 0;
+                            crouch = bend * 0.24;
+                            lean = bend * 0.22;
+                            reach = bend;
+                            // At the wall (dir +1) the block leaves his hands halfway down; at the
+                            // pallet (dir -1) the next one comes up with them.
+                            loaded = gait.dir === 1 ? p < turnFrom * 0.5 : p > turnFrom * 0.5;
+                        }
+                    } else if (carry) {
+                        loaded = gait.dir === 1;
+                    }
+                } else if (w.action === 'climb') {
+                    rise = ((t * 0.13 * pace) % 1) * (w.climb || 2.4);
+                    stride = Math.sin(t * 4.4 * pace);
+                } else if (w.action === 'shovel') {
+                    lean = 0.2;
+                    crouch = 0.05;
+                } else if (w.action === 'hammer') {
+                    crouch = 0.03;
                 }
+                // Standing workers shift their weight from foot to foot now and then.
+                const standing = w.action !== 'walk' && w.action !== 'carry' && w.action !== 'climb';
+                const sway = standing ? Math.sin(t * 0.7) * 0.025 : 0;
+                const ground = w.hBase + rise;
                 const right = (bearing + 90) % 360;
-                const bob = w.action === 'walk' || w.action === 'carry' ? Math.abs(stride) * 0.05 : 0;
-                const hipH = w.hBase + 0.86 + bob;
-                const shH = w.hBase + 1.42 + bob;
-                const fL = move(move(pos, right, -0.11), bearing, stride * 0.28);
-                const fR = move(move(pos, right, 0.11), bearing, -stride * 0.28);
-                const hL = move(pos, right, -0.11);
-                const hR = move(pos, right, 0.11);
-                w.legL.setLatLngs([at(fL, w.hBase), at(hL, hipH)]);
-                w.legR.setLatLngs([at(fR, w.hBase), at(hR, hipH)]);
-                w.torso.setLatLngs([at(pos, hipH), at(pos, shH)]);
-                w.stripe.setLatLngs([at(pos, hipH + 0.22), at(pos, hipH + 0.34)]);
+                const back = (bearing + 180) % 360;
+                const bob = Math.abs(stride) * 0.035;
+                const hipH = ground + 0.86 + bob - crouch;
+                const shH = ground + 1.42 + bob - crouch * 1.1;
+                const hips = sway ? move(pos, right, sway) : pos;
+                // Shoulders `lean` further along the facing than the hips.
+                const shoulders = lean ? move(hips, bearing, lean) : hips;
+                const hipL = move(hips, right, -0.1);
+                const hipR = move(hips, right, 0.1);
+                const swing = stride * 0.3;
+                const footL = move(move(pos, right, -0.12), bearing, swing);
+                const footR = move(move(pos, right, 0.12), bearing, -swing);
+                // Knees fold back on the back swing (the boot lifts instead of sliding) and forward
+                // when he crouches.
+                const kneeL = move(midPt(hipL, footL, 0.5), back, Math.max(0, -stride) * 0.14 - crouch * 0.8);
+                const kneeR = move(midPt(hipR, footR, 0.5), back, Math.max(0, stride) * 0.14 - crouch * 0.8);
+                const kneeH = (hipH + ground) / 2 + crouch * 0.2;
+                const liftL = Math.max(0, -stride) * 0.06;
+                const liftR = Math.max(0, stride) * 0.06;
+                w.legL.setLatLngs([at(footL, ground + liftL), at(kneeL, kneeH), at(hipL, hipH)]);
+                w.legR.setLatLngs([at(footR, ground + liftR), at(kneeR, kneeH), at(hipR, hipH)]);
+                w.bootL.setLatLngs([at(move(footL, back, 0.04), ground + liftL), at(move(footL, bearing, 0.1), ground + liftL)]);
+                w.bootR.setLatLngs([at(move(footR, back, 0.04), ground + liftR), at(move(footR, bearing, 0.1), ground + liftR)]);
+                w.shadow.setLatLng(at(pos, w.hBase));
+                w.torso.setLatLngs([at(hips, hipH), at(shoulders, shH)]);
+                const band = (k0, k1) => [at(midPt(hips, shoulders, k0), hipH + (shH - hipH) * k0), at(midPt(hips, shoulders, k1), hipH + (shH - hipH) * k1)];
+                w.stripeA.setLatLngs(band(0.3, 0.4));
+                w.stripeB.setLatLngs(band(0.58, 0.68));
 
-                const shL = move(pos, right, -0.24);
-                const shR = move(pos, right, 0.24);
-                let handL = move(move(pos, right, -0.26), bearing, -stride * 0.22);
-                let handR = move(move(pos, right, 0.26), bearing, stride * 0.22);
-                let handLH = w.hBase + 0.92;
-                let handRH = w.hBase + 0.92;
+                const shL = move(shoulders, right, -0.2);
+                const shR = move(shoulders, right, 0.2);
+                let handL = move(move(shoulders, right, -0.25), bearing, -stride * 0.22);
+                let handR = move(move(shoulders, right, 0.25), bearing, stride * 0.22);
+                let handLH = ground + 0.9 + bob - crouch;
+                let handRH = ground + 0.9 + bob - crouch;
                 let headOff = 0;
 
                 if (w.action === 'carry') {
-                    handL = move(move(pos, right, -0.18), bearing, 0.28);
-                    handR = move(move(pos, right, 0.18), bearing, 0.28);
-                    handLH = w.hBase + 1.12 + bob;
-                    handRH = w.hBase + 1.12 + bob;
-                    const blkL = move(move(pos, right, -0.2), bearing, 0.34);
-                    const blkR = move(move(pos, right, 0.2), bearing, 0.34);
-                    w.prop.setLatLngs([at(blkL, w.hBase + 1.16 + bob), at(blkR, w.hBase + 1.16 + bob)]);
+                    if (loaded || reach > 0) {
+                        // Both hands under the block, elbows tucked: the load sits between them. While
+                        // he bends, the hands (and the block) go down towards the ground.
+                        handL = move(move(shoulders, right, -0.17), bearing, 0.3 + reach * 0.08);
+                        handR = move(move(shoulders, right, 0.17), bearing, 0.3 + reach * 0.08);
+                        handLH = ground + 1.04 + bob - reach * 0.78;
+                        handRH = handLH;
+                    }
+                    if (loaded) {
+                        const blkL = move(move(shoulders, right, -0.2), bearing, 0.36 + reach * 0.08);
+                        const blkR = move(move(shoulders, right, 0.2), bearing, 0.36 + reach * 0.08);
+                        w.prop.setLatLngs([at(blkL, handLH + 0.03), at(blkR, handLH + 0.03)]);
+                    } else {
+                        w.prop.setLatLngs([]);
+                    }
+                } else if (w.action === 'hammer') {
+                    // Two beats: lift, then hit. The whole body drops into the blow.
+                    const beat = (t * 0.85 * pace) % 1;
+                    const lift = beat < 0.7 ? Math.sin((beat / 0.7) * Math.PI * 0.5) : 0;
+                    const hit = beat < 0.7 ? 0 : Math.sin(((beat - 0.7) / 0.3) * Math.PI);
+                    handR = move(move(shoulders, right, 0.14), bearing, 0.2 - lift * 0.2 + hit * 0.2);
+                    handRH = ground + 1.02 + lift * 0.72 - hit * 0.3;
+                    handL = move(move(shoulders, right, -0.16), bearing, 0.24);
+                    handLH = ground + 1.0;
+                    const tip = move(handR, bearing, 0.2);
+                    const tipH = handRH + 0.2 - hit * 0.4;
+                    w.prop.handle.setLatLngs([at(handR, handRH), at(tip, tipH)]);
+                    w.prop.head.setLatLngs([at(move(tip, right, -0.05), tipH), at(move(tip, right, 0.05), tipH)]);
+                } else if (w.action === 'shovel') {
+                    // Bent over the pile: scoop, straighten, throw it back over the shoulder.
+                    const beat = (t * 0.5 * pace) % 1;
+                    const dig = Math.sin(beat * Math.PI);
+                    const toss = Math.max(0, Math.sin((beat - 0.45) * Math.PI * 1.8));
+                    handL = move(move(shoulders, right, -0.14), bearing, 0.3 - toss * 0.42);
+                    handLH = ground + 1.05 - dig * 0.26 + toss * 0.24;
+                    handR = move(move(shoulders, right, 0.1), bearing, 0.18 - toss * 0.42);
+                    handRH = handLH - 0.12;
+                    const blade = move(handL, bearing, 0.72 - toss * 0.5);
+                    const bladeH = ground + 0.06 + toss * 0.5;
+                    w.prop.handle.setLatLngs([at(handR, handRH), at(blade, bladeH)]);
+                    w.prop.blade.setLatLngs([at(blade, bladeH), at(move(blade, bearing, 0.16), bladeH - 0.02)]);
+                } else if (w.action === 'wave') {
+                    // Signalling the crane: arm up, hand sweeping.
+                    const sweep = Math.sin(t * 3.1 * pace);
+                    handR = move(move(shoulders, right, 0.3 + sweep * 0.2), bearing, 0.08);
+                    handRH = ground + 1.86 + sweep * 0.06;
+                    handL = move(move(shoulders, right, -0.24), bearing, 0.06);
+                    handLH = ground + 1.0;
+                } else if (w.action === 'climb') {
+                    // Up the scaffold, hand over hand with the feet.
+                    handL = move(move(shoulders, right, -0.2), bearing, 0.26 - stride * 0.12);
+                    handR = move(move(shoulders, right, 0.2), bearing, 0.26 + stride * 0.12);
+                    handLH = ground + 1.78 + stride * 0.16;
+                    handRH = ground + 1.78 - stride * 0.16;
                 } else if (w.action === 'think') {
-                    handR = move(pos, bearing, 0.14);
-                    handRH = w.hBase + 1.5 + Math.sin(t * 1.4) * 0.03;
-                    handL = move(move(pos, right, -0.12), bearing, 0.12);
-                    handLH = w.hBase + 1.05;
+                    // Hand to the chin, the other arm across the waist, head tilting.
+                    handR = move(shoulders, bearing, 0.14);
+                    handRH = ground + 1.5 + Math.sin(t * 1.4 * pace) * 0.03;
+                    handL = move(move(shoulders, right, -0.12), bearing, 0.12);
+                    handLH = ground + 1.05;
                     headOff = Math.sin(t * 0.8) * 0.04;
                 } else if (w.action === 'inspect') {
-                    handR = move(move(pos, right, 0.15), bearing, 0.24);
-                    handRH = w.hBase + 1.56 + Math.sin(t * 0.9) * 0.05;
+                    // Shading his eyes, looking along the wall.
+                    handR = move(move(shoulders, right, 0.1), bearing, 0.2);
+                    handRH = ground + 1.6 + Math.sin(t * 0.9) * 0.03;
                     headOff = Math.sin(t * 0.6) * 0.06;
                 } else if (w.action === 'lunch') {
                     const sip = Math.max(0, Math.sin(t * 1.4));
                     const bite = Math.max(0, Math.sin(t * 1.4 + Math.PI));
-                    handR = move(move(pos, right, 0.16 - sip * 0.1), bearing, 0.18);
-                    handRH = w.hBase + 1.05 + sip * 0.45;
-                    handL = move(move(pos, right, -0.16 + bite * 0.1), bearing, 0.18);
-                    handLH = w.hBase + 1.05 + bite * 0.45;
+                    handR = move(move(shoulders, right, 0.16 - sip * 0.1), bearing, 0.18);
+                    handRH = ground + 1.05 + sip * 0.45;
+                    handL = move(move(shoulders, right, -0.16 + bite * 0.1), bearing, 0.18);
+                    handLH = ground + 1.05 + bite * 0.45;
                     w.prop.cup.setLatLng(at(handR, handRH + 0.05));
                     w.prop.bread.setLatLng(at(handL, handLH + 0.04));
                 }
-                w.armL.setLatLngs([at(shL, shH), at(handL, handLH)]);
-                w.armR.setLatLngs([at(shR, shH), at(handR, handRH)]);
-                const headPos = move(pos, right, headOff);
-                w.head.setLatLng(at(headPos, w.hBase + 1.56 + bob));
-                w.hat.setLatLng(at(headPos, w.hBase + 1.66 + bob));
+                // Elbow set slightly behind the shoulder-hand line, so the arm has a bend in it.
+                const elL = move(midPt(shL, handL, 0.5), back, 0.05);
+                const elR = move(midPt(shR, handR, 0.5), back, 0.05);
+                w.armL.setLatLngs([at(shL, shH), at(elL, (shH + handLH) / 2), at(handL, handLH)]);
+                w.armR.setLatLngs([at(shR, shH), at(elR, (shH + handRH) / 2), at(handR, handRH)]);
+                w.handL.setLatLng(at(handL, handLH));
+                w.handR.setLatLng(at(handR, handRH));
+                const headPos = move(shoulders, right, headOff);
+                const headH = shH + 0.15;
+                w.head.setLatLng(at(headPos, headH));
+                w.hat.setLatLng(at(headPos, headH + 0.08));
+                // The helmet's peak sticks out the way he faces.
+                w.brim.setLatLngs([at(move(headPos, back, 0.05), headH + 0.05), at(move(headPos, bearing, 0.17), headH + 0.04)]);
             }
         };
         updateWorkers(0);

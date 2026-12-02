@@ -112,17 +112,102 @@ export const PANEL_RADIUS = 16;
 export const PILL = 10;
 
 /**
- * Three elevation levels (ported from Uber's system; tinted for the dark HUD,
- * which floats over a light map). Nothing else in the app invents a shadow.
- *   raised   cards and docked panels
- *   float    floating controls, pills, toasts over the map
- *   overlay  dialogs and sheets above everything
+ * The depth scale, in five sizes. Every value is three shadows doing three different jobs:
+ *   1. the lip    crisp and unblurred - the object's thickness;
+ *   2. contact    a short blur right under it - the object resting on a surface;
+ *   3. ambient    a wide, faint spread - where the object sits in the room.
+ * One flat offset read as a sticker. The three together read as weight, which is the whole point:
+ * the lip alone gives the edge, the contact and the ambient give the mass.
+ */
+export const DEPTH = {
+    /**
+     * A control standing on a page: buttons, pills, small chips. Two parts, not three: at button
+     * size a wide ambient is invisible anyway, and a row of them (a toolbar, a table's actions)
+     * reads as clutter. The lip gives the thickness, the contact gives the mass.
+     */
+    control: '0 2px 0 rgba(0,0,0,0.55), 0 5px 10px -4px rgba(0,0,0,0.50)',
+    /** Cards, docks and the bars docked to a screen edge. */
+    card: '0 3px 0 rgba(0,0,0,0.64), 0 8px 16px -5px rgba(0,0,0,0.55), 0 22px 44px -18px rgba(0,0,0,0.50)',
+    /** Chrome floating over live content: HUD panels and tool bars over the map. */
+    bar: '0 3px 0 rgba(0,0,0,0.70), 0 12px 22px -6px rgba(0,0,0,0.60), 0 34px 64px -20px rgba(0,0,0,0.55)',
+    /** Dialogs and sheets, above everything. */
+    overlay: '0 4px 0 rgba(0,0,0,0.72), 0 16px 30px -8px rgba(0,0,0,0.62), 0 44px 80px -24px rgba(0,0,0,0.55)',
+    /**
+     * A bar docked to the bottom edge: its lip and its light fall upwards, into the content. Two
+     * parts and a 2px lip, one step down from a card - a dock at the very edge of a phone screen
+     * with the same 3px band as a dialog read as a third panel stacked on the map.
+     */
+    up: '0 -2px 0 rgba(0,0,0,0.55), 0 -7px 14px -5px rgba(0,0,0,0.50)',
+};
+
+/**
+ * The old three-level names, now pointing at the scale above so every panel in the app (map HUD,
+ * sheets, dialogs, toasts) sits at one of five documented heights instead of inventing a blur.
  */
 export const ELEVATION = {
-    raised: '0 4px 16px rgba(10, 10, 14, 0.22)',
-    float: '0 2px 10px rgba(10, 10, 14, 0.28)',
-    overlay: '0 12px 32px rgba(10, 10, 14, 0.34)',
+    raised: DEPTH.card,
+    float: DEPTH.control,
+    overlay: DEPTH.overlay,
 };
+
+/**
+ * The house style, two ideas in one: LIQUID (frosted, translucent, a bright specular line along
+ * the top edge and a soft inner shade at the bottom, the way a real glass surface catches light)
+ * sitting on a HARD SHADOW (a crisp, unblurred offset at the foot of the element, the way a sticker
+ * sits on paper). The liquid part says "floating HUD"; the hard part gives every control weight and
+ * a press that lands. Colours come from `C`, so this is the palette you already have, not a new one.
+ *
+ * Use `--liquid-fill` as the background image of any surface, `--liquid-edge` as the first entry of a
+ * box-shadow (always), and `--shadow-hard*` after it. Press states move the element down by the
+ * shadow's offset and drop the shadow to zero: the control looks pushed into the page.
+ */
+export const LIQUID_CSS = `
+    :root {
+        /* The liquid face: a gradient, so the surface catches light the way the reference does. */
+        --liquid-fill: linear-gradient(155deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.04) 38%, rgba(255,255,255,0.02) 64%, rgba(255,255,255,0.07) 100%);
+        --liquid-fill-quiet: linear-gradient(155deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.025) 55%, rgba(255,255,255,0.05) 100%);
+        /* The specular lip: a bright line along the top edge, a shade along the bottom one. */
+        --liquid-edge: inset 0 1px 0 rgba(255,255,255,0.20), inset 0 -1px 0 rgba(0,0,0,0.55);
+        --liquid-edge-quiet: inset 0 1px 0 rgba(255,255,255,0.12), inset 0 -1px 0 rgba(0,0,0,0.42);
+
+        /* Values come from the DEPTH scale in this file (control / card / bar / overlay / up). */
+        --shadow-hard-sm: ${DEPTH.control};
+        --shadow-hard: ${DEPTH.card};
+        --shadow-liquid-sm: ${DEPTH.card};
+        --shadow-liquid: ${DEPTH.bar};
+        --shadow-liquid-up: ${DEPTH.up};
+        /* Nested controls, flush with the surface that owns the depth. */
+        --flat-inset: inset 0 1px 0 rgba(255,255,255,0.09), inset 0 -1px 0 rgba(0,0,0,0.38);
+        --hard-offset: 2px;
+    }
+
+    /* Depth belongs to the TOPMOST surface. A control inside a docked bar, a tool dock or a popover
+       sits flush, because the bar already carries the lift: a row of five lifted buttons inside a
+       lifted toolbar is the clutter, and at phone size it turns the header into a stack of steps. */
+    .mt-card .ui-btn,
+    .mnav-header .mbtn,
+    .mnav-footer .mbtn,
+    .amenu-panel .ui-btn {
+        background-image: none;
+        box-shadow: var(--flat-inset);
+    }
+    .mt-card .ui-btn:active:not(:disabled),
+    .mnav-header .mbtn:active,
+    .mnav-footer .mbtn:active,
+    .amenu-panel .ui-btn:active:not(:disabled) {
+        transform: translateY(1px);
+        box-shadow: var(--flat-inset);
+    }
+
+    /* The frosted look is decoration on top of the surface, so it is the first thing to go when the
+       user asks for less transparency (the surface stays solid and keeps its lip and depth). */
+    @media (prefers-reduced-transparency: reduce) {
+        .glass, .ui-card, .mt-card, .mnav-header, .mnav-footer, .amenu-panel {
+            background-image: none;
+            -webkit-backdrop-filter: none; backdrop-filter: none;
+        }
+    }
+`;
 
 /**
  * Motion: one set of curves and durations for every screen (admin, /map, AR).
@@ -172,6 +257,7 @@ export const INTERACTION_CSS = `
         position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
         overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
+    ${LIQUID_CSS}
     :root {
         --ease-out: ${MOTION.out}; --ease-in: ${MOTION.in}; --ease-in-out: ${MOTION.inOut}; --ease-spring: ${MOTION.spring};
         --dur-fast: ${MOTION.fast}; --dur-base: ${MOTION.base}; --dur-slow: ${MOTION.slow};
@@ -199,7 +285,11 @@ export const INTERACTION_CSS = `
        --seg-i (chosen index) and --seg-n (option count) on the container. */
     .seg {
         position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
-        gap: 3px; padding: 3px; border-radius: ${PILL}px; background: rgba(255,255,255,0.06); isolation: isolate;
+        gap: 3px; padding: 3px; border-radius: ${PILL}px; isolation: isolate;
+        /* A track, not a card: the quiet liquid face and a recessed edge, so a segmented control that
+           also carries a panel class does not lose its surface to the shorthand above it. */
+        background-color: rgba(255,255,255,0.06); background-image: var(--liquid-fill-quiet);
+        box-shadow: var(--flat-inset);
     }
     .seg-thumb {
         position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px;
@@ -207,7 +297,8 @@ export const INTERACTION_CSS = `
         border-radius: ${PILL - 3}px; background: ${C.primary};
         transform: translateX(calc(var(--seg-i) * (100% + 3px)));
         transition: transform var(--dur-base) var(--ease-in-out);
-        box-shadow: ${ELEVATION.float};
+        /* Inside the track: a 1px lip, not a lift. The group is already a control. */
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 1px 0 rgba(0,0,0,0.45);
     }
     .seg > button {
         position: relative; min-height: 44px; padding: 0 14px; border: 0; border-radius: ${PILL - 3}px; background: transparent;
@@ -300,14 +391,16 @@ export const HUD_CSS = `
         color: ${C.muted};
     }
 
-    /* Glass panel - the reference's backdrop-blur-2xl card, black/white. */
+    /* Liquid glass panel: the fill is a gradient, not a flat colour, so a panel catches light the
+       way the reference does; the hard offset under it keeps it from floating away. */
     .glass {
-        background: ${C.glass};
-        -webkit-backdrop-filter: blur(18px) saturate(140%);
-        backdrop-filter: blur(18px) saturate(140%);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background-color: ${C.glass};
+        background-image: var(--liquid-fill);
+        -webkit-backdrop-filter: blur(22px) saturate(170%);
+        backdrop-filter: blur(22px) saturate(170%);
+        border: 1px solid rgba(255, 255, 255, 0.10);
         border-radius: ${PANEL_RADIUS}px;
-        box-shadow: ${ELEVATION.overlay};
+        box-shadow: var(--liquid-edge), var(--shadow-liquid);
     }
 
     /* Metric column pair: label above, tabular value below (reference cards). */
@@ -339,11 +432,18 @@ export const ADMIN_CSS = `
     .ui-hint { font-size: ${TYPE.desc}; line-height: 1.45; color: ${C.muted}; }
     .ui-num { font-variant-numeric: tabular-nums; }
 
+    /* Cards: liquid surface, hard offset. One definition, so every admin page sits at the same
+       height off the page instead of inventing its own shadow. */
+    /* A card is a pane of glass standing off the page: a surface clearly lighter than the page
+       (on a near-black background a black shadow alone is invisible), a bright top lip, and the
+       three-part shadow underneath. */
     .ui-card {
-        background: rgba(16, 16, 20, 0.92);
-        border: 1px solid ${C.hairline};
+        background-color: rgba(23, 23, 29, 0.94);
+        background-image: var(--liquid-fill);
+        border: 1px solid rgba(255, 255, 255, 0.11);
         border-radius: ${PANEL_RADIUS}px;
         padding: 18px;
+        box-shadow: var(--liquid-edge), var(--shadow-liquid-sm);
     }
     .ui-card-title { margin: 0 0 14px; font-size: ${TYPE.lead}; font-weight: 700; color: ${C.white}; }
 
@@ -375,13 +475,15 @@ export const ADMIN_CSS = `
         background: ${C.field}; color: ${C.white};
         border: 1px solid ${C.fieldBorder}; border-radius: ${RADIUS}px;
         font: inherit; font-size: ${TYPE.sub}; color-scheme: dark;
+        /* A field is a recess, not a lift: light along the bottom lip, shade under the top one. */
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 2px 7px rgba(0, 0, 0, 0.45);
         transition: border-color 0.25s var(--ease-out), box-shadow 0.35s var(--ease-out), background-color 0.25s var(--ease-out);
     }
     .ui-input::placeholder { color: ${C.placeholder}; }
     .ui-input:hover:not(:disabled), .ui-select:hover:not(:disabled) { border-color: #4a4a55; }
     .ui-input:focus-visible, .ui-select:focus-visible {
         outline: none; border-color: ${C.focus};
-        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22);
+        box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 255, 255, 0.22);
     }
     .ui-input:disabled, .ui-select:disabled { opacity: ${TAP.disabledOpacity}; cursor: not-allowed; }
     .ui-input[aria-invalid="true"] { border-color: ${C.errorBorder}; }
@@ -393,36 +495,45 @@ export const ADMIN_CSS = `
         min-height: 40px; padding: 0 18px; border-radius: ${PILL}px;
         border: 1px solid transparent; font: inherit; font-size: ${TYPE.sub}; font-weight: 600;
         white-space: nowrap; cursor: pointer; user-select: none;
+        background-image: var(--liquid-fill);
+        box-shadow: var(--liquid-edge), var(--shadow-hard-sm);
         -webkit-tap-highlight-color: transparent; touch-action: manipulation;
-        transition: background-color 0.2s var(--ease-out), border-color 0.2s var(--ease-out), transform 0.35s var(--ease-spring), opacity 0.2s ease;
+        transition: background-color 0.2s var(--ease-out), border-color 0.2s var(--ease-out),
+            transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out), opacity 0.2s ease;
     }
-    .ui-btn:active:not(:disabled) { transform: scale(${TAP.activeScale}); }
+    /* Pressed: the button sinks into the page by exactly the offset of its hard shadow. */
+    .ui-btn:active:not(:disabled) {
+        transform: translateY(var(--hard-offset));
+        box-shadow: var(--liquid-edge), 0 0 0 rgba(0, 0, 0, 0);
+    }
     .ui-btn:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
     .ui-btn:disabled { opacity: ${TAP.disabledOpacity}; cursor: not-allowed; }
     .ui-btn-block { width: 100%; }
     /* Primary = confirm / save / go: green. Brand red stays on brand surfaces
        (wordmark, nav edge, login art); on a button it would read as "danger"
        next to Remove. */
-    .ui-btn-primary { background: ${C.primary}; color: ${C.white}; }
+    .ui-btn-primary { background-color: ${C.primary}; background-image: var(--liquid-fill); color: ${C.white}; }
     .ui-btn-primary:hover:not(:disabled) { background: ${C.primaryHover}; }
     .ui-btn-primary:active:not(:disabled) { background: ${C.primaryPress}; }
-    .ui-btn-secondary { background: rgba(255, 255, 255, 0.06); color: ${C.white}; border-color: rgba(255, 255, 255, 0.14); }
+    .ui-btn-secondary { background-color: rgba(255, 255, 255, 0.06); background-image: var(--liquid-fill-quiet); color: ${C.white}; border-color: rgba(255, 255, 255, 0.14); }
     .ui-btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
-    .ui-btn-danger { background: transparent; color: ${C.danger}; border-color: rgba(255, 85, 102, 0.5); }
+    .ui-btn-danger { background-color: transparent; background-image: none; color: ${C.danger}; border-color: rgba(255, 85, 102, 0.5); box-shadow: var(--shadow-hard-sm); }
     .ui-btn-danger:hover:not(:disabled) { background: rgba(255, 35, 56, 0.12); border-color: ${C.errorBorder}; }
     .ui-btn-sm { min-height: 34px; padding: 0 14px; }
 
     /* Status badges: one colour language for the whole app.
        ok = green, attention = amber, danger = red, neutral = grey. Text only,
        no icons; used for standalone statuses (roles, building status). */
+    /* One treatment per badge: a soft tint fill with a deeper same-hue word. No border on a status
+       badge (fill + border + bold was three signals for one fact), weight 600, never a dot. */
     .ui-badge {
         display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 6px;
-        font-size: ${TYPE.desc}; font-weight: 700; line-height: 1.4; white-space: nowrap;
-        border: 1px solid ${C.hairline}; background: rgba(255, 255, 255, 0.07); color: ${C.text};
+        font-size: ${TYPE.desc}; font-weight: 600; line-height: 1.4; white-space: nowrap;
+        border: 1px solid transparent; background: rgba(255, 255, 255, 0.07); color: ${C.text};
     }
-    .ui-badge-ok { background: rgba(74, 222, 128, 0.12); border-color: rgba(74, 222, 128, 0.35); color: ${C.accent}; }
-    .ui-badge-attention { background: rgba(255, 159, 26, 0.12); border-color: rgba(255, 159, 26, 0.4); color: ${C.warning}; }
-    .ui-badge-danger { background: rgba(255, 35, 56, 0.12); border-color: rgba(255, 85, 102, 0.45); color: ${C.danger}; }
+    .ui-badge-ok { background: rgba(74, 222, 128, 0.14); color: ${C.accent}; }
+    .ui-badge-attention { background: rgba(255, 159, 26, 0.16); color: #ffc46b; }
+    .ui-badge-danger { background: rgba(255, 35, 56, 0.16); color: ${C.danger}; }
 
     /* Empty state: what is missing and the one thing to do about it. */
     .ui-empty {

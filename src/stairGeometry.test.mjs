@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     planStairs, planFromLink, fitYaw, fitAngle, stairWalkLength, flightsForShape, shapeIdOf,
-    stairInstruction, landingTurns, footprint, meanAngle, normalizeFlights, bearingOf,
+    stairInstruction, landingTurns, footprint, meanAngle, normalizeFlights, bearingOf, walkedShapeLabel,
 } from './stairGeometry.js';
 
 const near = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -146,4 +146,15 @@ test('fitAngle: the slope that makes the stairs end on the top node, for any sha
     assert.equal(fitAngle({ rise: 3, topOffset: { e: 200, n: 0 }, flights: flightsForShape('straight', 45) }), 10);
     assert.equal(fitAngle({ rise: 3, topOffset: { e: 0.4, n: 0 }, flights: flightsForShape('straight', 45) }), 80);
     assert.equal(fitAngle({ rise: 3, topOffset: { e: 0.1, n: 0 }, flights: flightsForShape('straight', 45) }), null);
+});
+
+test('the route card names the turn the way it is walked, matching the 3D stairs sentence', () => {
+    // Built as "U, turns left" (the way up). Going down the same stairs, it is a U-turn to the right.
+    const uLeft = flightsForShape('u-left');
+    assert.equal(walkedShapeLabel('up', uLeft), 'U-turn to the left');
+    assert.equal(walkedShapeLabel('down', uLeft), 'U-turn to the right');
+    assert.match(stairInstruction({ direction: 'down', flights: uLeft, toLabel: 'ground floor' }), /U-turn to the right/);
+    assert.equal(walkedShapeLabel('up', flightsForShape('l-right')), 'Turns right');
+    assert.equal(walkedShapeLabel('down', flightsForShape('l-right')), 'Turns left');
+    assert.equal(walkedShapeLabel('down', flightsForShape('straight')), 'Straight');
 });

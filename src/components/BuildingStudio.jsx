@@ -29,6 +29,18 @@ import { buildStudioItemGroup, isRingCCW, itemBaseY, wallFrameForEdge } from './
 const reduceMotion = () => typeof window !== 'undefined'
     && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** A 16px line icon for the studio's tabs, drawn in the tab's own colour. */
+function TabIcon({ d }) {
+    return (
+        <svg
+            className="studio-tab-ico" width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"
+            stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
+        >
+            <path d={d} />
+        </svg>
+    );
+}
+
 function facingWords(deg) {
     const dirs = ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'];
     return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
@@ -932,20 +944,23 @@ export default function BuildingStudio({
                         type="button" role="tab" aria-selected={tab === 'general'}
                         onClick={() => { setTab('general'); setPlacingType(null); setMovingItemIndex(null); setPlacingDoor(false); setMovingDoor(null); }}
                     >
-                        General style
+                        <TabIcon d="M4 6.6h12M4 13.4h12M8 4.6v4M12.6 11.4v4" />
+                        <span>General style</span>
                     </button>
                     <button
                         type="button" role="tab" aria-selected={tab === 'items'}
                         onClick={() => { setTab('items'); setPlacingDoor(false); setMovingDoor(null); }}
                     >
-                        Place items{items.length ? ` (${items.length})` : ''}
+                        <TabIcon d="M4.2 4.6h5v5h-5zM10.8 4.6h5v5h-5zM4.2 11.2h5v5h-5zM10.8 11.2h5v5h-5z" />
+                        <span>Place items{items.length ? ` (${items.length})` : ''}</span>
                     </button>
                     {canManageDoors && (
                         <button
                             type="button" role="tab" aria-selected={tab === 'doors'}
                             onClick={() => { setTab('doors'); setPlacingType(null); setMovingItemIndex(null); setSelectedItemIndex(null); }}
                         >
-                            Doors{doors.length ? ` (${doors.length})` : ''}
+                            <TabIcon d="M5.4 16.4V4.4h9.2v12M5.4 16.4h9.2M8.4 16.4v-3.8h2.4v3.8M11.2 10.4h.01" />
+                            <span>Doors{doors.length ? ` (${doors.length})` : ''}</span>
                         </button>
                     )}
                 </div>
@@ -1380,8 +1395,22 @@ export const STUDIO_CSS = `
     .studio-history, .studio-actions { display: flex; gap: 8px; }
     .studio-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 18px; border-bottom: 1px solid ${C.hairline}; }
     .studio-tabs.has-3 { grid-template-columns: repeat(3, 1fr); }
-    .studio-tabs button { min-height: 36px; border-radius: 8px; border: 1px solid ${C.border}; background: ${C.surface}; color: ${C.muted}; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .studio-tabs button[aria-selected="true"] { border-color: ${C.accent}; background: ${C.surfaceHover}; color: #fff; }
+    .studio-tabs button {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid ${C.border};
+        background-color: ${C.surface}; background-image: var(--liquid-fill-quiet); color: ${C.muted};
+        box-shadow: var(--liquid-edge-quiet);
+        font-size: 13px; font-weight: 600; cursor: pointer;
+        transition: background-color 0.2s var(--ease-out), color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), transform 0.15s var(--ease-out);
+    }
+    .studio-tabs button:hover { color: #fff; }
+    .studio-tabs button:active { transform: translateY(2px); box-shadow: none; }
+    .studio-tabs button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .studio-tabs button[aria-selected="true"] {
+        border-color: ${C.accent}; background-color: ${C.surfaceHover}; background-image: var(--liquid-fill);
+        color: #fff; box-shadow: var(--liquid-edge), 0 2px 0 rgba(0, 0, 0, 0.45);
+    }
+    .studio-tab-ico { flex: none; display: block; color: currentColor; opacity: 0.9; }
     .studio-catalog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .studio-catalog-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid ${C.border}; background: ${C.surface}; color: #fff; text-align: left; cursor: pointer; }
     .studio-catalog-btn:hover { background: ${C.surfaceHover}; }

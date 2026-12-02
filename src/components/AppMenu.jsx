@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { SyncChip } from './SyncPill';
 import InstallApp from './InstallApp';
-import { C, TYPE, TAP, PANEL_RADIUS, PILL, ELEVATION } from '../uiTokens';
+import { C, TYPE, TAP, PANEL_RADIUS, PILL } from '../uiTokens';
 
 /*
  * The student app's menu (☰ at the end of the header): offline copy status, Install app and
@@ -13,12 +13,18 @@ const CSS = `
     .amenu-wrap { position: relative; flex: none; display: flex; }
     .amenu-btn {
         display: grid; place-items: center; width: ${TAP.minHeight}; min-height: ${TAP.minHeight}; align-self: stretch;
-        border: 1px solid ${C.border}; border-radius: ${PILL}px; background: ${C.surface}; color: ${C.white};
+        border: 1px solid ${C.border}; border-radius: ${PILL}px;
+        background-color: ${C.surface}; background-image: var(--liquid-fill); color: ${C.white};
+        box-shadow: var(--liquid-edge), var(--shadow-hard-sm);
         cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
-        transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+        transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out),
+            box-shadow var(--dur-fast) var(--ease-out);
     }
-    .amenu-btn:hover { background: ${C.surfaceHover}; }
-    .amenu-btn:active { transform: scale(${TAP.activeScale}); }
+    .amenu-btn:hover { background-color: ${C.surfaceHover}; }
+    .amenu-btn:active {
+        transform: translateY(var(--hard-offset));
+        box-shadow: var(--liquid-edge), 0 0 0 rgba(0, 0, 0, 0);
+    }
     .amenu-btn:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
     .amenu-btn[data-attention="true"]::after {
         content: ''; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%;
@@ -27,7 +33,9 @@ const CSS = `
     .amenu-panel {
         position: absolute; top: calc(100% + 8px); right: 0; z-index: 2100; width: min(300px, calc(100vw - 20px));
         display: flex; flex-direction: column; gap: 4px; padding: 8px;
-        background: ${C.bar}; border: 1px solid ${C.border}; border-radius: ${PANEL_RADIUS}px; box-shadow: ${ELEVATION.float};
+        background-color: ${C.bar}; background-image: var(--liquid-fill);
+        border: 1px solid ${C.border}; border-radius: ${PANEL_RADIUS}px;
+        box-shadow: var(--liquid-edge), var(--shadow-liquid-sm);
         transform-origin: top right; animation: amenuIn var(--dur-fast) var(--ease-out) both;
     }
     @keyframes amenuIn { from { opacity: 0; transform: scale(0.98) translateY(-4px); } }

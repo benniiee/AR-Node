@@ -2,38 +2,82 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api, setToken, getToken } from './api';
 import LoginForm from './components/LoginForm';
 import BrandLogo from './components/BrandLogo';
+import { useScreenTransition } from './components/ScreenTransition';
 import AdminMap from './components/AdminMap';
 import { ConfirmHost } from './components/ConfirmDialog';
 import TooltipLayer from './components/TooltipLayer';
 import { LIST_CSS } from './components/ScrollWindow';
 import { C, TYPE, FONT_STACK, TAP, ADMIN_CSS, INTERACTION_CSS } from './uiTokens';
 
+/**
+ * One 20x20 line icon per admin section, drawn in `currentColor` so it takes the row's colour.
+ * The label stays: the icon is a second cue for scanning, never a replacement for the word.
+ */
+const NAV_ICONS = {
+    weather: 'M6.4 14.2a3 3 0 0 1 .5-6 4.1 4.1 0 0 1 7.8 1.2 2.7 2.7 0 0 1-.6 5.1M7 17h6',
+    map: 'M3 5.6 7.5 4l5 1.6L17 4v10.4L12.5 16l-5-1.6L3 16zM7.5 4v10.4M12.5 5.6V16',
+    departments: 'M4 16.6V6.6l6-2 6 2v10M3.4 16.6h13.2M8 8.6h1.2M10.8 8.6H12M8 11.6h1.2M10.8 11.6H12',
+    students: 'M10 9.4a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM4.6 16.6a5.4 5.4 0 0 1 10.8 0',
+    courses: 'M3.6 5.4h4.6a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 0-1.8-1.8H3.6zM16.4 5.4h-4.6a1.8 1.8 0 0 0-1.8 1.8v8a1.8 1.8 0 0 1 1.8-1.8h4.6z',
+    announcements: 'M10 3.8a3.7 3.7 0 0 1 3.7 3.7c0 3 1.1 4.3 1.5 4.7H4.8c.4-.4 1.5-1.7 1.5-4.7A3.7 3.7 0 0 1 10 3.8ZM8.3 15a1.8 1.8 0 0 0 3.4 0',
+    activity: 'M3 10.6h3.2l2-4.8 3 8.4 1.9-3.6H17',
+};
+
 const SHELL_CSS = `
     .shell { display: flex; height: 100vh; height: 100dvh; background: ${C.page}; }
 
     /* Left rail on desktop; on phones the same rail is a slide-in drawer (below). */
     .rail {
-        width: 232px; flex: none; display: flex; flex-direction: column; gap: 4px;
+        width: 248px; flex: none; display: flex; flex-direction: column; gap: 4px;
         padding: 20px 12px 12px; background: ${C.page};
         border-right: 1px solid ${C.hairline}; z-index: 1200;
     }
     .brand { padding: 0 10px 18px; font-size: ${TYPE.title}; font-weight: 800; letter-spacing: -0.02em; color: ${C.white}; }
     .brand b { color: ${C.brandAccent}; font-weight: 800; }
 
+    /* A nav row: an icon tile beside the label, so the eye finds a section by shape before it reads
+       the word. The row is a liquid surface with the hard offset; the current one sits proud of the
+       rail with the brand red behind its icon. */
     .nav-link {
-        position: relative; display: flex; align-items: center; width: 100%;
-        min-height: 40px; padding: 0 12px 0 14px; border-radius: 10px;
-        border: 0; background: transparent; color: ${C.muted};
+        position: relative; display: flex; align-items: center; gap: 11px; width: 100%;
+        min-height: 42px; padding: 0 12px; border-radius: 12px;
+        border: 1px solid transparent; background-color: transparent;
+        color: ${C.muted};
         font: inherit; font-size: ${TYPE.sub}; font-weight: 600; text-align: left; cursor: pointer;
-        transition: background-color 0.3s var(--ease-out), color 0.3s var(--ease-out);
+        transition: background-color 0.25s var(--ease-out), color 0.25s var(--ease-out),
+            box-shadow 0.25s var(--ease-out), transform 0.18s var(--ease-out), border-color 0.25s var(--ease-out);
         -webkit-tap-highlight-color: transparent;
     }
-    .nav-link > span { transition: transform 0.45s var(--ease-out); }
-    .nav-link:hover > span { transform: translateX(4px); }
-    .nav-link:hover { background: rgba(255, 255, 255, 0.05); color: ${C.white}; }
+    .nav-ico {
+        flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        background-color: rgba(255, 255, 255, 0.04); background-image: var(--liquid-fill-quiet);
+        box-shadow: var(--liquid-edge-quiet);
+        transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), background-color 0.25s var(--ease-out);
+    }
+    /* Wraps rather than cutting a section's name short ("Departments & acco..."). */
+    .nav-label { min-width: 0; line-height: 1.25; overflow-wrap: anywhere; transition: transform 0.35s var(--ease-out); }
+    .nav-link:hover .nav-label { transform: translateX(3px); }
+    /* The rail is the surface; its rows are flush inside it (no lift per row - twelve lifted rows read
+       as gravel). They answer with a liquid face and a lit edge instead. */
+    .nav-link:hover {
+        background-color: rgba(255, 255, 255, 0.055); background-image: var(--liquid-fill-quiet);
+        color: ${C.white}; border-color: rgba(255, 255, 255, 0.10); box-shadow: var(--liquid-edge-quiet);
+    }
+    .nav-link:hover .nav-ico { border-color: rgba(255, 255, 255, 0.18); }
+    .nav-link:active { transform: translateY(1px); }
     .nav-link:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
-    /* Current page: a filled row and a bolder label, so it never depends on colour alone. */
-    .nav-link[aria-current="page"] { background: rgba(229, 24, 43, 0.14); color: ${C.white}; font-weight: 700; }
+    /* Current page: a filled row, a red icon tile and a bolder label, so it never depends on colour alone. */
+    .nav-link[aria-current="page"] {
+        background-color: rgba(229, 24, 43, 0.16); background-image: var(--liquid-fill);
+        color: ${C.white}; font-weight: 700; border-color: rgba(255, 85, 102, 0.32);
+        box-shadow: var(--liquid-edge);
+    }
+    .nav-link[aria-current="page"] .nav-ico {
+        background-color: ${C.brand}; background-image: var(--liquid-fill);
+        border-color: rgba(255, 255, 255, 0.22); color: ${C.white};
+        box-shadow: var(--liquid-edge), 0 1px 0 rgba(0, 0, 0, 0.5);
+    }
     .brand { animation: rise 0.8s var(--ease-out) both; }
     .brand b { display: inline-block; transition: transform 0.5s var(--ease-spring); }
     .brand:hover b { transform: translateY(-2px) rotate(-4deg); }
@@ -136,19 +180,26 @@ export default function App() {
         }
     }, []);
 
+    // Signing in and out swap the whole console: a short cover (ScreenTransition) instead of a snap.
+    const screen = useScreenTransition();
+
     const handleLogin = async (email, password) => {
         setError(null);
+        let data;
         try {
-            const data = await api.login(email, password);
-            setToken(data.token);
-            setUser(data.user);
+            data = await api.login(email, password);
         } catch (err) {
             setError(err.message);
             throw err;
         }
+        const first = String(data.user?.name || '').split(' ')[0];
+        await screen.run(first ? `Welcome, ${first}` : 'Opening your workspace', () => {
+            setToken(data.token);
+            setUser(data.user);
+        });
     };
 
-    const handleLogout = async () => {
+    const handleLogout = () => screen.run('Signing out', async () => {
         try {
             await api.logout();
         } catch (e) {
@@ -159,12 +210,13 @@ export default function App() {
         setError(null);
         setTab('map');
         setMenuOpen(false);
-    };
+    });
 
     const frame = (children) => (
         <div className="ui-root" style={{ minHeight: '100vh', background: C.page, fontFamily: FONT_STACK }}>
             <style>{ADMIN_CSS + SHELL_CSS + LIST_CSS + INTERACTION_CSS}</style>
             {children}
+            {screen.overlay}
             <ConfirmHost />
             <TooltipLayer />
         </div>
@@ -187,7 +239,12 @@ export default function App() {
             aria-current={effectiveTab === id ? 'page' : undefined}
             onClick={() => { setTab(id); setMenuOpen(false); }}
         >
-            <span>{label}</span>
+            <span className="nav-ico" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={NAV_ICONS[id]} />
+                </svg>
+            </span>
+            <span className="nav-label">{label}</span>
         </button>
     );
 

@@ -324,6 +324,17 @@ export function landingTurns(direction, flights) {
     return turns;
 }
 
+/** The stairs' shape as you will walk them, for the route card: "U-turn to the right" going down a
+ *  staircase built as "U, turns left" (its name describes the way up). Same turns as the sentence
+ *  in the 3D stairs view (landingTurns), so the card and the 3D view always agree. */
+export function walkedShapeLabel(direction, flights) {
+    const turns = landingTurns(direction, flights).filter((t) => Math.abs(t) >= 20);
+    if (turns.length === 0) return 'Straight';
+    const word = (t) => (Math.abs(t) >= 135 ? `U-turn to the ${t > 0 ? 'right' : 'left'}` : `turns ${t > 0 ? 'right' : 'left'}`);
+    const text = turns.map(word).join(', then ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** One sentence for the route card, e.g.
  *  "Take the stairs up, turn right at the landing, then continue to floor 2." */
 export function stairInstruction({ direction = 'up', flights, toLabel } = {}) {
@@ -438,7 +449,8 @@ export function describeStair(link, fromNode, toNode, toLabel) {
         flights: plan.flights,
         landing_m: plan.landingM,
         rise_m: Math.round(plan.rise * 100) / 100,
-        shape: shapeLabel(plan.flights),
+        // As walked in this direction (the built shape's name describes the way up).
+        shape: walkedShapeLabel(direction, plan.flights),
         shape_id: shapeIdOf(plan.flights),
         instruction: stairInstruction({ direction, flights: plan.flights, toLabel }),
     };

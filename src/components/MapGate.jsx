@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import InstallApp from './InstallApp';
 import BrandLogo from './BrandLogo';
+import PromoVideo from './PromoVideo';
 import { C, TYPE, FONT_STACK, TAP, PILL, PANEL_RADIUS, ELEVATION, INTERACTION_CSS } from '../uiTokens';
+import { useScreenTransition } from './ScreenTransition';
 import { savedSession, signInStudent, verifySession, continueAsVisitor, signOut, changeStudentPassword } from '../studentSession';
 
 // ── /map entry: student sign-in, or continue as a visitor ───────────
@@ -112,6 +114,11 @@ const CSS = `
     @keyframes gateSpin { to { transform: rotate(360deg); } }
     .gate-loading { display: flex; flex-direction: column; align-items: center; gap: 14px; color: ${C.muted}; font-size: ${TYPE.sub}; }
     @media (prefers-reduced-motion: reduce) { .gate-box, .gate-error { animation: none; } }
+    /* Wide screens: the campus illustration on the left, the form on the right. The name and logo
+       are in the illustration then, so the form drops its own copy. */
+    .gate-split { display: flex; min-height: 100dvh; background: ${C.page}; }
+    .gate-split > .gate { flex: 1; min-width: 0; }
+    @media (min-width: 900px) { .gate-split .gate-mark { display: none; } .gate-split .gate-title { margin-top: 0; } }
 `;
 
 function SignInScreen({ onSession, notice }) {
@@ -158,6 +165,8 @@ function SignInScreen({ onSession, notice }) {
     };
 
     return (
+        <div className="gate-split">
+        <PromoVideo />
         <main className="gate">
             <div className="gate-box">
                 <div className="gate-mark brand-lockup"><BrandLogo /><span>AR<b>Node</b></span></div>
@@ -228,6 +237,7 @@ function SignInScreen({ onSession, notice }) {
                 </InstallApp>
             </div>
         </main>
+        </div>
     );
 }
 
@@ -341,11 +351,20 @@ export default function MapGate({ children }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const doSignOut = async () => {
+    // Signing in, signing out and opening the sign-in screen swap the whole screen: a short cover
+    // (ScreenTransition) makes each one a single deliberate step instead of a snap.
+    const screen = useScreenTransition();
+    const firstName = (s) => s?.user?.first_name || String(s?.user?.name || '').split(' ')[0];
+    const enterSession = (s, typed) => screen.run(
+        s?.role === 'student' ? `Welcome${firstName(s) ? `, ${firstName(s)}` : ''}` : 'Opening the campus map',
+        () => { setNotice(null); setTypedPassword(typed || null); setSession(s); },
+    );
+    const doSignOut = () => screen.run('Signing out', async () => {
         await signOut(session);
         setNotice(null);
         setSession(null);
-    };
+    });
+    const openSignIn = () => screen.run('Opening sign in', () => setSession(null));
 
     if (checking) {
         return (
@@ -355,19 +374,25 @@ export default function MapGate({ children }) {
         );
     }
     if (!session) {
-        return (<><style>{INTERACTION_CSS + CSS}</style><SignInScreen onSession={(s, typed) => { setNotice(null); setTypedPassword(typed || null); setSession(s); }} notice={notice} /></>);
+        return (<><style>{INTERACTION_CSS + CSS}</style><SignInScreen onSession={enterSession} notice={notice} />{screen.overlay}</>);
     }
     if (session.role === 'student' && session.user?.must_change_password) {
         return (
             <><style>{INTERACTION_CSS + CSS}</style>
                 <NewPasswordScreen
                     session={session} knownCurrent={typedPassword}
-                    onDone={(s) => { setTypedPassword(null); setSession(s); }}
+                    onDone={(s) => screen.run('Opening the campus map', () => { setTypedPassword(null); setSession(s); })}
                     onSignOut={() => { setTypedPassword(null); doSignOut(); }}
                 />
+                {screen.overlay}
             </>
         );
     }
     // key: a different person (or visitor vs student) gets a fresh map screen.
-    return <React.Fragment key={session.role + (session.user?.id ?? '')}>{children({ session, signOut: doSignOut, signIn: () => setSession(null) })}</React.Fragment>;
+    return (
+        <>
+            <React.Fragment key={session.role + (session.user?.id ?? '')}>{children({ session, signOut: doSignOut, signIn: openSignIn })}</React.Fragment>
+            {screen.overlay}
+        </>
+    );
 }

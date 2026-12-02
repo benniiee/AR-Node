@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    groundPointUnderTap,
     polygonCentroid, pointInPolygon, buildingAt, buildingFloors, floorCountLabel,
     nodePlaceLabel, osmRef, distanceToLineM, pathwayWidthM,
 } from './campusGeometry.js';
@@ -93,4 +94,22 @@ test('a pathway is drawn at its own width, else the usual one for its kind', () 
     assert.equal(pathwayWidthM('road', 6.5), 6.5);
     assert.equal(pathwayWidthM('walkway', null), 2.4);
     assert.equal(pathwayWidthM('unknown'), 2.4);
+});
+
+test('a tap on a raised roof lands inside that building, on the ground', () => {
+    const square = (lat0, lng0) => [
+        { lat: lat0, lng: lng0 }, { lat: lat0, lng: lng0 + 0.001 },
+        { lat: lat0 + 0.001, lng: lng0 + 0.001 }, { lat: lat0 + 0.001, lng: lng0 },
+    ];
+    const a = { id: 1, polygon: square(0, 0) };
+    const lift = () => 0.0004;
+    // Roof drawn 0.0004 north: a tap at 0.0012 is on its roof, above the outline's north edge.
+    const hit = groundPointUnderTap(0.0012, 0.0005, [a], lift);
+    assert.equal(hit.building, a);
+    assert.ok(Math.abs(hit.lat - 0.0008) < 1e-12);
+    // Open ground well away from it: no building.
+    assert.equal(groundPointUnderTap(0.01, 0.01, [a], lift), null);
+    // Two candidates: the one further south (drawn in front) wins.
+    const b = { id: 2, polygon: square(0.0007, 0) };
+    assert.equal(groundPointUnderTap(0.0012, 0.0005, [a, b], lift).building, a);
 });

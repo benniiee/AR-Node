@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Collapse } from '../motion';
-import { C, TYPE, PANEL_RADIUS, ELEVATION } from '../uiTokens';
+import { C, TYPE, PANEL_RADIUS } from '../uiTokens';
 import { stairLength } from '../pathfinding';
 import { toLocalMeters } from '../geo';
 import { floorOf, floorAria, floorTag } from '../floors';
@@ -275,12 +275,16 @@ export const MAP_CONTROLS_CSS = `
     @media (min-width: 641px) {
         .mt-stack { left: 12px; right: auto; bottom: 12px; width: 360px; margin: 0; }
     }
+    /* One surface for every map tool: the same liquid face and layered depth as the rest of the app,
+       so the dock, the slim bars and the sheets all sit at one height off the map. */
     .mt-card {
-        background: ${C.glass}; color: ${C.text};
+        background-color: ${C.glass}; background-image: var(--liquid-fill); color: ${C.text};
         -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
-        border: 1px solid ${C.hairline}; border-radius: ${PANEL_RADIUS}px;
-        box-shadow: ${ELEVATION.raised};
+        border: 1px solid rgba(255, 255, 255, 0.10); border-radius: ${PANEL_RADIUS}px;
+        box-shadow: var(--liquid-edge), var(--shadow-liquid-sm);
     }
+    /* A one-line readout is not a panel: it takes the light lip and the small depth, nothing more. */
+    .mt-card.mt-status { box-shadow: var(--liquid-edge-quiet), var(--shadow-hard-sm); }
     .mt-enter { animation: mtIn 0.28s var(--ease-out) both; }
     @keyframes mtIn { from { opacity: 0; transform: translateY(10px); } }
     @media (prefers-reduced-motion: reduce) { .mt-enter { animation: none; } }
@@ -301,8 +305,9 @@ export const MAP_CONTROLS_CSS = `
         .mt-dock-btn .mt-l-long { display: none; }
         .mt-dock-btn .mt-l-short { display: inline; }
     }
-    .mt-dock-btn:hover { background: rgba(255,255,255,0.07); }
-    .mt-dock-btn:active { background: rgba(255,255,255,0.12); transform: scale(0.97); }
+    /* The dock's buttons stay flush (the dock owns the depth); they answer with a liquid face. */
+    .mt-dock-btn:hover { background: rgba(255,255,255,0.07); background-image: var(--liquid-fill-quiet); }
+    .mt-dock-btn:active { background: rgba(255,255,255,0.12); transform: scale(0.97); box-shadow: var(--flat-inset); }
     .mt-dock-btn[aria-pressed="true"] { background: rgba(21, 128, 61,0.18); }
     .mt-dock-btn:focus-visible { outline: 2px solid ${C.focus}; outline-offset: -2px; }
 

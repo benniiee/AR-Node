@@ -38,8 +38,8 @@ export default function StairHint({ stair = null, onGoToFloor, onRouteIn3D, onCa
                         Go to {floorTag(stair.to_floor)}
                     </button>
                 )}
-                {stair && <button type="button" className="route-bar-btn" onClick={() => setOpen(true)}>Stairs in 3D</button>}
-                {onRouteIn3D && <button type="button" className="route-bar-btn" onClick={onRouteIn3D}>Route in 3D</button>}
+                {stair && <button type="button" className="route-bar-btn" onClick={() => setOpen(true)}><svg className="route-bar-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 16.5h4v-4h4v-4h4v-4h2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>Stairs in 3D</button>}
+                {onRouteIn3D && <button type="button" className="route-bar-btn" onClick={onRouteIn3D}><svg className="route-bar-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8 16.4 6.4v7.2L10 17.2l-6.4-3.6V6.4zM3.6 6.4 10 10l6.4-3.6M10 10v7.2" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>Route in 3D</button>}
                 {onCancel && (
                     <button type="button" className="route-bar-btn is-cancel" onClick={onCancel}>Cancel route</button>
                 )}
@@ -74,7 +74,8 @@ const ROUTE_BAR_CSS = `
         position: absolute; z-index: 1000; left: 50%; bottom: 10px; transform: translateX(-50%);
         display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(640px, calc(100% - 540px));
         padding: 6px; border-radius: ${PANEL_RADIUS}px;
-        background: ${C.glass}; border: 1px solid ${C.hairline}; box-shadow: ${ELEVATION.float};
+        background-color: ${C.glass}; background-image: var(--liquid-fill); border: 1px solid ${C.hairline};
+        box-shadow: var(--liquid-edge), ${ELEVATION.float};
         -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
         animation: routeBarIn var(--dur-base, 220ms) var(--ease-out, ease) both;
     }
@@ -94,7 +95,8 @@ const ROUTE_BAR_CSS = `
     .route-bar-btn:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
     .route-bar-btn.is-primary { background: ${C.primary}; color: #fff; }
     .route-bar-btn.is-primary:hover { background: ${C.primaryHover || C.primary}; }
-    .route-bar-btn.is-cancel { display: inline-flex; align-items: center; gap: 6px; }
+    .route-bar-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+    .route-bar-ico { flex: none; }
     .route-bar-btn.is-cancel:hover { color: #ff8a96; background: rgba(255, 85, 102, 0.12); }
     @media (max-width: 900px) {
         /* Phones: centred above the Map / Satellite control, only as wide as its

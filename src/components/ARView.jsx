@@ -39,7 +39,7 @@ import { C, RADIUS, TYPE, FONT_STACK, TAP, btnBase, HUD_CSS, PANEL_RADIUS, PILL,
 // Floor helpers shared with the 2D map so both views agree on what "floor 0"
 // means and how a missing value is treated.
 import { floorAria, floorOf, floorTag } from '../floors';
-import { planStairs, landingTurns, turnPhrase } from '../stairGeometry';
+import { planStairs, landingTurns } from '../stairGeometry';
 import { formatDistance, formatWalkTime, guidanceFor } from '../routeFormat';
 import { createVoiceGuide, hush, say, speechAvailable } from '../voiceGuidance';
 import { advanceAlongRoute } from '../routeProgress';
@@ -125,25 +125,31 @@ const STAIR_COLOR = 0xffb02e;
 const STAIR_WIDTH_M = 1.4;
 const STAIR_RISER_M = 0.18;
 
-function makeStairLabel(text) {
+/** A yellow pill sign. The pill is as wide as its text (a fixed 320px canvas clipped longer words,
+ *  "ke a U-turn to the"), and the sprite keeps that shape: `height` metres tall, as wide as needed. */
+function makeStairLabel(text, height = 0.65) {
+    const font = '700 34px system-ui, sans-serif';
+    const measure = document.createElement('canvas').getContext('2d');
+    measure.font = font;
+    const W = Math.max(160, Math.ceil(measure.measureText(text).width) + 80);
     const canvas = document.createElement('canvas');
-    canvas.width = 320; canvas.height = 80;
+    canvas.width = W; canvas.height = 80;
     const g = canvas.getContext('2d');
     g.fillStyle = '#ffb02e';
     const r = 40;
     g.beginPath();
-    g.moveTo(r, 4); g.lineTo(320 - r, 4); g.arc(320 - r, 40, 36, -Math.PI / 2, Math.PI / 2);
+    g.moveTo(r, 4); g.lineTo(W - r, 4); g.arc(W - r, 40, 36, -Math.PI / 2, Math.PI / 2);
     g.lineTo(r, 76); g.arc(r, 40, 36, Math.PI / 2, Math.PI * 1.5); g.closePath();
     g.fill();
     g.fillStyle = '#1a1200';
-    g.font = '700 34px system-ui, sans-serif';
+    g.font = font;
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(text, 160, 42);
+    g.fillText(text, W / 2, 42);
     const tex = new THREE.CanvasTexture(canvas);
     // Depth-tested so a building wall in front hides it (arBuildings occluders).
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true, depthWrite: false, fog: false });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(2.6, 0.65, 1);
+    sprite.scale.set(height * (W / 80), height, 1);
     sprite.renderOrder = 5;
     return sprite;
 }
@@ -279,8 +285,8 @@ function createStairViz() {
         group.add(pivot);
 
         if (l.label) {
-            const label = makeStairLabel(l.label);
-            label.scale.set(2.1, 0.52, 1);
+            // Smaller than the flight signs: it hangs right in front of you at the top of the stairs.
+            const label = makeStairLabel(l.label, 0.42);
             label.position.set(l.x, l.y + 1.1, l.z);
             group.add(label);
         }
@@ -431,6 +437,17 @@ export default function ARView({
         .ar-voice-btn:hover { color: ${C.white}; background: rgba(255,255,255,0.06); }
         .ar-voice-btn:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
         .ar-voice-btn.is-on { color: ${C.white}; border-color: ${C.accent}; }
+        /* Voice and Test walk share the end of the row as one pair. */
+        .ar-voice-btn + .ar-voice-btn { margin-left: 0; }
+        /* Phones: Voice and Test walk as icon buttons, so the numbers row stays one row. */
+        @media (max-width: 480px) {
+            /* Top right of the card, beside the instruction, so the numbers row stays one line. */
+            .ar-voice-btn { position: absolute; top: 8px; right: 10px; width: ${TAP.minHeight}; padding: 0; justify-content: center; }
+            .ar-voice-btn:has(+ .ar-voice-btn) { right: calc(16px + ${TAP.minHeight}); }
+            .ar-guidance:has(.ar-voice-btn) .ar-step { padding-right: calc(${TAP.minHeight} + 8px); }
+            .ar-guidance:has(.ar-voice-btn + .ar-voice-btn) .ar-step { padding-right: calc(${TAP.minHeight} * 2 + 14px); }
+            .ar-voice-btn .ar-pill-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        }
         .ar-guide-stats { align-items: center; }
         @media (prefers-reduced-motion: reduce) { .ar-step-icon svg { transition: none; } }
         .ar-route { display: flex; gap: 10px; align-items: baseline; margin-top: 1px; font-size: ${TYPE.desc}; color: ${C.muted}; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
@@ -479,6 +496,9 @@ export default function ARView({
             display: flex; align-items: center; justify-content: space-between; gap: 8px;
         }
         .ar-menu-row:hover { background: rgba(255, 255, 255, 0.10); }
+        /* Each row leads with a line icon, as the /map menu and the admin rail do. */
+        .ar-menu-name { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+        .ar-menu-ico { flex: none; color: ${C.muted}; }
         /* A row that is switched ON lights up the way an active chip does. */
         .ar-menu-row[aria-pressed="true"] {
             background: rgba(34, 197, 94, 0.16);
@@ -510,7 +530,7 @@ export default function ARView({
         /* Portrait: the guidance card spans the bottom, so the map credit (a licence
            requirement) sits under the zoom buttons instead of beneath the card. */
         .ar-miniwrap.credit-top .leaflet-bottom.leaflet-right {
-            top: calc(var(--ar-map-top, 84px) + 96px); bottom: auto; right: auto; left: max(10px, env(safe-area-inset-left)); margin-bottom: 0;
+            top: calc(var(--ar-map-top, 84px) + 140px); bottom: auto; right: auto; left: max(10px, env(safe-area-inset-left)); margin-bottom: 0;
         }
         /* Phone on its side: the guidance sits bottom-right, so the map credit moves bottom-left. */
         @media (max-height: 520px) and (orientation: landscape) {
@@ -645,15 +665,17 @@ export default function ARView({
         .ar-minimap.leaflet-container { background: ${C.page}; font: inherit; }
         .ar-dock .ar-mode { flex: 1 1 auto; min-width: 0; max-width: 240px; }
         .ar-dock .ar-mode > button { min-height: 40px; padding: 0 12px; font-size: ${TYPE.sub}; }
+        /* One column of map tools on the left, as on the 2D map: zoom, then Satellite under it,
+           then the map credit. Floating by itself beside the corner camera it sat on building names. */
         .ar-map-sat {
-            position: absolute; z-index: 500; right: max(10px, env(safe-area-inset-right));
-            top: var(--ar-map-top, 84px); min-height: 40px; padding: 0 14px;
+            position: absolute; z-index: 500; left: max(10px, env(safe-area-inset-left));
+            top: calc(var(--ar-map-top, 84px) + 90px); min-height: 40px; padding: 0 14px;
             /* Solid, not see-through: it sits on the light map, not on a dark panel. */
             background: ${C.bar} !important; border-color: ${C.border} !important; box-shadow: ${ELEVATION.float};
         }
         .ar-minimap .leaflet-bar a {
             width: 30px !important; height: 30px !important; line-height: 30px !important;
-            background: ${C.glass} !important; color: #fff !important;
+            background-color: ${C.bar} !important; background-image: var(--liquid-fill); color: #fff !important;
             border-bottom-color: rgba(255, 255, 255, 0.14) !important;
         }
         .ar-minimap .leaflet-control-attribution {
@@ -2435,7 +2457,10 @@ export default function ARView({
                                         kind: 'landing', x: c.x, y: c.y, z: c.z, yawDeg: sg.yawDeg,
                                         depth: sg.depth, width: sg.width,
                                         arrow: { dx: ae, dz: -an },
-                                        label: Math.abs(t) < 20 ? 'Landing' : turnPhrase(t).replace(/^./, (ch) => ch.toUpperCase()),
+                                        // Short, so the sign fits the screen from the top of the stairs
+                                        // (the banner above carries the full sentence).
+                                        label: Math.abs(t) < 20 ? 'Landing'
+                                            : `${Math.abs(t) >= 135 ? 'U-turn' : 'Turn'} ${t > 0 ? 'right' : 'left'}`,
                                     });
                                 }
                             }
@@ -3526,7 +3551,6 @@ export default function ARView({
     // ── Shared UI strings (same wording/format as the 2D screen) ─────
     // Header: active destination, exactly as the 2D header's select shows it.
     const destNode = route && route.path && route.path.length ? route.path[route.path.length - 1] : null;
-    const destLabel = destNode ? (destNode.name || `Location ${destNode.id}`) : '3D view';
     // Floor picker state. `hasFloorRow` also drives the direction banner's
     // top offset, so the two cards never overlap when the row is absent.
     // A lone chip ("G") with nothing to switch to is noise, so the picker only
@@ -3535,6 +3559,11 @@ export default function ARView({
     // "CCS · Floor 2" without the building's floor count ("of 3"), which next to
     // the floor switch read as a contradiction.
     const destWhere = String(destPlace || '').replace(/\s+of\s+\d+$/, '');
+    // An unnamed destination (a building's entrance) is titled by its building, never by its raw id:
+    // "College of Teachers Education" over "Ground floor", not "Location -2270020" over both.
+    const [wherePlace = '', ...whereRest] = destWhere.split(' · ');
+    const destLabel = destNode ? (destNode.name || wherePlace || 'Your destination') : '3D view';
+    const destSub = destNode && !destNode.name ? whereRest.join(' · ') : destWhere;
     // Corner-preview scale for the camera layer while the map is the main view:
     // about a third of the width on phones, capped on large screens.
     // Map mode's corner camera preview: small, so the map really gets the screen.
@@ -4082,7 +4111,7 @@ export default function ARView({
                         <div className="ar-dest-sub">
                             {!showGuidance && route
                                 ? `${formatDistance(route.total_distance_meters)} · ${formatWalkTime(route.total_distance_meters)}`
-                                : (destWhere || (route ? routeStopsLabel : 'No route yet'))}
+                                : (destSub || (route ? routeStopsLabel : 'No route yet'))}
                         </div>
                     </div>
                     {hasFloorRow && (
@@ -4146,7 +4175,7 @@ export default function ARView({
                     }}
                 >
                     <button onClick={stopAll} className="ar-btn ar-menu-row">
-                        Back to 2D map
+                        <span className="ar-menu-name"><svg className="ar-menu-ico" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 5.6 7.5 4l5 1.6L17 4v10.4L12.5 16l-5-1.6L3 16zM7.5 4v10.4M12.5 5.6V16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>Back to 2D map</span>
                     </button>
                     <div className="hud-divider" style={{ width: 'auto', height: 1, alignSelf: 'auto', margin: '2px 0' }} />
                     <button
@@ -4154,7 +4183,7 @@ export default function ARView({
                         className="ar-btn ar-menu-row"
                         aria-pressed={techDetails}
                     >
-                        Technical details
+                        <span className="ar-menu-name"><svg className="ar-menu-ico" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 4.5h12v8.5H4zM7.5 16h5M10 13v3M6.8 10.2l1.8-2 1.6 1.4 2.8-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>Technical details</span>
                         <span style={{ color: techDetails ? C.white : C.muted, fontWeight: 700 }}>{techDetails ? 'On' : 'Off'}</span>
                     </button>
                     <button
@@ -4168,7 +4197,7 @@ export default function ARView({
                         className="ar-btn ar-menu-row"
                         aria-pressed={freeRoam}
                     >
-                        Free roam
+                        <span className="ar-menu-name"><svg className="ar-menu-ico" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8a7.2 7.2 0 1 0 0 14.4 7.2 7.2 0 0 0 0-14.4zM12.9 7.1l-1.6 4.2-4.2 1.6 1.6-4.2z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>Free roam</span>
                         <span style={{ color: freeRoam ? C.white : C.muted, fontWeight: 700 }}>{freeRoam ? 'On' : 'Off'}</span>
                     </button>
                     {freeRoam && (
@@ -4276,7 +4305,15 @@ export default function ARView({
                                     ? <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                                     : <path d="m16 9.5 5 5m0-5-5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}
                             </svg>
-                            Voice {voiceOn ? 'on' : 'off'}
+                            <span className="ar-pill-text">Voice {voiceOn ? 'on' : 'off'}</span>
+                        </button>
+                    )}
+                    {followMain && started && !freeRoam && (
+                        <button type="button" className={`ar-voice-btn${followTest ? ' is-on' : ''}`} aria-pressed={followTest}
+                            onClick={(e) => { e.stopPropagation(); setFollowTest((v) => !v); }}
+                            title={followTest ? 'Back to your real GPS position' : 'Walk with a joystick or W A S D, for trying it off campus'}>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.5 4.5c1.4 0 2.2 1.6 2 3.6-.2 1.8-1 3.4-2.3 3.4S6.4 10 6.5 8.1c.1-2 .7-3.6 2-3.6zM15.5 9.5c1.3 0 2 1.6 1.8 3.5-.2 1.8-1 3.3-2.2 3.3s-1.8-1.5-1.7-3.3c.1-2 .8-3.5 2.1-3.5zM7 14.5l2.6.4-.3 2.6c-.2 1.2-1.6 1.6-2.2.6-.4-.9-.4-2.4-.1-3.6zM13.4 19l2.6.4-.4 1.8c-.3 1-1.6 1.2-2.1.3-.3-.7-.3-1.6-.1-2.5z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+                            <span className="ar-pill-text">{followTest ? 'Stop walk' : 'Test walk'}</span>
                         </button>
                     )}
                 </div>
@@ -4318,7 +4355,6 @@ export default function ARView({
                         <button
                             type="button"
                             className="ar-mini-toggle ar-map-sat"
-                            style={{ right: `calc(max(10px, env(safe-area-inset-right)) + ${Math.round(viewport.w * pipScale) + 10}px)` }}
                             aria-pressed={satellite.active}
                             disabled={!satellite.online}
                             title={satellite.online ? 'Aerial photo under the map (Esri)' : 'Aerial photos need internet. Your GPS location still works offline.'}
@@ -4341,7 +4377,10 @@ export default function ARView({
                 </div>
             )}
 
-            {followMain && started && !freeRoam && (
+            {/* With the guidance card open, Test walk sits in the card beside Voice. Floating at the
+                top right it landed on the building names the 3D scene draws in the same corner, so it
+                only floats there while the card is hidden. */}
+            {followMain && started && !freeRoam && !showGuidance && (
                 <button
                     type="button"
                     className={`ar-btn ar-mini-toggle ar-test-walk${followTest ? ' is-on' : ''}`}
@@ -4415,7 +4454,7 @@ export default function ARView({
                             <path d="M14.5 24.5l6.5 6.5 12.5-13" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                         <h2 className="ar-arrive-title" id="ar-arrive-title">You've arrived</h2>
-                        <p className="ar-arrive-place">{arrived.name}{destWhere ? `, ${destWhere}` : ''}</p>
+                        <p className="ar-arrive-place">{arrived.name || destLabel}{destSub ? `, ${destSub}` : ''}</p>
                         <div className="ar-arrive-actions">
                             <button type="button" className="ar-btn ar-btn-primary ar-arrive-btn" onClick={stopAll}>Back to map</button>
                             <button type="button" className="ar-btn ar-btn-ghost ar-arrive-btn" onClick={() => setArrived(null)}>Stay here</button>
@@ -4428,7 +4467,7 @@ export default function ARView({
                 <div ref={camOverlayRef} className="ar-start">
                     <div className="ar-panel ar-start-card" role="dialog" aria-labelledby="ar-start-title">
                         <h2 className="ar-start-title" id="ar-start-title">{route ? `To ${destLabel}` : '3D view'}</h2>
-                        {route && destWhere && <div className="ar-start-place">{destWhere}</div>}
+                        {route && destSub && <div className="ar-start-place">{destSub}</div>}
                         <div className="metric-value ar-start-summary">{routeSummary}</div>
                         {!camError && (
                             <ul className="ar-start-tips">

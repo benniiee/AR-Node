@@ -193,6 +193,8 @@ export default defineConfig(({ mode, command }) => {
             // which the dev server does not serve (publicDir: false).
             '/favicon.ico': { target: 'http://localhost:8005', changeOrigin: true },
             '/pwa': { target: 'http://localhost:8005', changeOrigin: true },
+            // The sign-in page's promo video and its poster (public/media).
+            '/media': { target: 'http://localhost:8005', changeOrigin: true },
             '/map-manifest.json': { target: 'http://localhost:8005', changeOrigin: true },
         },
     },

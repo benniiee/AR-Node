@@ -15,6 +15,8 @@ import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
 import { vehicleModel } from '../../parkingVehicles.js';
 import { isDue } from '../framePacing';
+import { freeStretch } from '../workerPaths';
+import { walkAlong, WALK_STEP_M, CARRY_STEP_M } from '../workerGait';
 
 // ── The route in 3D (/map → "Route in 3D") ───────────────────────────
 // For a student who wants a closer look than the 2.5D map gives: the
@@ -169,7 +171,7 @@ function addBars(into, segments, size, material) {
  * How far along it is comes from `seed` (the building's id), so it looks the same every time.
  * `ring`: its outline in scene coordinates ({x, z}), `height` its finished height (m).
  */
-export function drawConstructionSite(into, ring, height, floors, seed, style = 'crane') {
+export function drawConstructionSite(into, ring, height, floors, seed, style = 'crane', otherRings = []) {
     const rand = seededRandom((Number(seed) || 1) * 7 + 3);
     const levels = Math.max(1, Number(floors) || 1);
     const storeyH = height / levels;
@@ -520,6 +522,10 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
     }
 
     if (withWorkers) {
+        // Footprints a walk must not cross. At ground level that includes this site's own outline (its
+        // hollow-block walls are already standing); a walk on an upper slab is inside the building by
+        // design, so up there only the other buildings count.
+        const groundBlockers = ring ? [...otherRings, ring] : otherRings;
         // Construction workers sharing the same humanoid rig as the 3D player model, dressed in
         // high-visibility safety vests, work pants, boots, and hard hats.
         const makeWorker = ({ vest = 0xf97316, helmet = 0xfacc15, shirt = 0x334155, action = 'walk' } = {}) => {
@@ -548,8 +554,13 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
                 return g;
             };
 
+            // Legs hang off the body, not the chest, so leaning or bobbing the torso no longer lifts
+            // the feet off the ground.
             const legL = pivot(-0.1, 0.88);
             const legR = pivot(0.1, 0.88);
+            legL.parent.remove(legL);
+            legR.parent.remove(legR);
+            body.add(legL, legR);
             const shinL = pivot(0, -0.43, legL);
             const shinR = pivot(0, -0.43, legR);
             for (const [leg, shin] of [[legL, shinL], [legR, shinR]]) {
@@ -566,14 +577,20 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
             part(torso, new THREE.CylinderGeometry(0.184, 0.184, 0.045, 18), stripeMat, 0, 1.07, 0).scale.set(1.03, 1, 0.66);
             part(torso, new THREE.CylinderGeometry(0.184, 0.184, 0.045, 18), stripeMat, 0, 1.23, 0).scale.set(1.03, 1, 0.66);
 
+            // Shoulder → elbow → wrist, a pivot per joint, so a pose bends an arm where an arm
+            // bends. (The old rig also welded a second forearm to the shoulder and never used its
+            // elbow joint, so an arm was one straight stick and read as far too long.)
             const armL = pivot(-0.24, 1.38);
             const armR = pivot(0.24, 1.38);
-            for (const [arm, side] of [[armL, -1], [armR, 1]]) {
-                part(arm, new THREE.CapsuleGeometry(0.07, 0.16, 4, 10), shirtMat, side * 0.002, -0.08, 0).rotation.z = side * 0.12;
-                const elbow = pivot(0, -0.24, arm);
-                part(arm, new THREE.CapsuleGeometry(0.055, 0.32, 4, 10), skin, side * 0.01, -0.25, 0);
-                part(elbow, new THREE.CapsuleGeometry(0.05, 0.3, 4, 10), skin, 0, -0.2, 0);
-                part(elbow, new THREE.SphereGeometry(0.06, 10, 8), skin, 0, -0.39, 0.02);
+            const elbowL = pivot(0, -0.26, armL);
+            const elbowR = pivot(0, -0.26, armR);
+            const wristL = pivot(0, -0.27, elbowL);
+            const wristR = pivot(0, -0.27, elbowR);
+            for (const [arm, elbow, wrist, side] of [[armL, elbowL, wristL, -1], [armR, elbowR, wristR, 1]]) {
+                part(arm, new THREE.CapsuleGeometry(0.068, 0.15, 4, 10), shirtMat, side * 0.004, -0.09, 0);
+                part(arm, new THREE.CapsuleGeometry(0.055, 0.1, 4, 10), skin, 0, -0.21, 0);
+                part(elbow, new THREE.CapsuleGeometry(0.046, 0.2, 4, 10), skin, 0, -0.12, 0);
+                part(wrist, new THREE.SphereGeometry(0.052, 10, 8), skin, 0, 0.01, 0.01);
             }
 
             const head = pivot(0, 1.49);
@@ -586,23 +603,45 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
             part(head, new THREE.BoxGeometry(0.03, 0.032, 0.19), helmetMat, 0, 0.26, 0);
 
             if (action === 'carry') {
-                part(torso, new THREE.BoxGeometry(0.42, 0.22, 0.22), blockMat, 0, 1.06, 0.28);
+                // Sits on the forearms of the carry pose (poseWorker), i.e. between the two hands.
+                part(torso, new THREE.BoxGeometry(0.44, 0.22, 0.22), blockMat, 0, 1.16, 0.29);
+            } else if (action === 'hammer') {
+                // Club hammer in the right hand.
+                part(wristR, new THREE.CylinderGeometry(0.018, 0.022, 0.4, 8), m(0x8a5a2b, 0.8), 0, 0, 0.16).rotation.x = Math.PI / 2;
+                part(wristR, new THREE.BoxGeometry(0.09, 0.09, 0.16), m(0x6b7280, 0.45), 0, 0, 0.36);
+            } else if (action === 'shovel') {
+                // Long-handled shovel, tilted down into the pile.
+                part(wristR, new THREE.CylinderGeometry(0.015, 0.015, 1.1, 6), m(0x9a6b3f, 0.85), 0, -0.46, 0.08);
+                part(wristR, new THREE.BoxGeometry(0.22, 0.24, 0.03), m(0x9ca3af, 0.4), 0, -1.0, 0.13);
             } else if (action === 'lunch') {
                 part(armR, new THREE.CylinderGeometry(0.042, 0.034, 0.11, 10), m(0xf8fafc, 0.4), 0.01, -0.53, 0.06);
                 part(armR, new THREE.CylinderGeometry(0.038, 0.038, 0.015, 10), m(0x3f2312, 0.3), 0.01, -0.478, 0.06);
                 part(armL, new THREE.BoxGeometry(0.13, 0.055, 0.085), m(0xd97706, 0.8), -0.01, -0.53, 0.06);
             }
 
-            body.userData.rig = { torso, legL, legR, shinL, shinR, armL, armR, head,
-                elbowL: armL.children.find((child) => child.isGroup), elbowR: armR.children.find((child) => child.isGroup) };
+            body.userData.rig = { torso, legL, legR, shinL, shinR, armL, armR, elbowL, elbowR, wristL, wristR, head };
             return body;
         };
 
         if (!into.userData.workers) into.userData.workers = [];
         const addWorker = (opts, anim) => {
+            // Fit the walk to the open ground here, once: freeStretch() samples the line against the
+            // buildings a few dozen times at build time, so the per-frame animation stays a plain lerp
+            // and nobody walks through a wall.
+            let walk = anim;
+            if (anim.a && anim.b) {
+                const fitted = freeStretch(anim.a, anim.b, anim.y > 0.5 ? otherRings : groundBlockers);
+                if (!fitted) return; // nowhere clear to walk: leave this worker out
+                walk = { ...anim, a: fitted.a, b: fitted.b };
+            }
             const mesh = makeWorker(opts);
             into.add(mesh);
-            into.userData.workers.push({ mesh, rig: mesh.userData.rig, phase: rand() * Math.PI * 2, ...anim });
+            // Every worker works at his own pace and size of movement, so a crew never moves in
+            // lockstep; a site can override either for a role that has to be brisk or broad.
+            into.userData.workers.push({
+                mesh, rig: mesh.userData.rig, phase: rand() * Math.PI * 2,
+                pace: 0.82 + rand() * 0.36, amp: 0.88 + rand() * 0.24, ...walk,
+            });
         };
 
         const cx = ring.reduce((s, p) => s + p.x, 0) / ring.length;
@@ -616,42 +655,42 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         const w1a = { x: cx + (side1.a.x - cx) * 0.45, z: cz + (side1.a.z - cz) * 0.45 };
         const w1b = { x: cx + (side2.b.x - cx) * 0.45, z: cz + (side2.b.z - cz) * 0.45 };
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, action: 'walk' }, {
-            action: 'walk', a: w1a, b: w1b, y: upperY, speed: 0.35,
+            action: 'walk', a: w1a, b: w1b, y: upperY, speed: 1.0,
         });
 
         // 2. Walking along another side of the building perimeter.
         const w2a = { x: side3.a.x + side3.d.x * side3.len * 0.15 + side3.n.x * 2.2, z: side3.a.z + side3.d.z * side3.len * 0.15 + side3.n.z * 2.2 };
         const w2b = { x: side3.a.x + side3.d.x * side3.len * 0.85 + side3.n.x * 2.2, z: side3.a.z + side3.d.z * side3.len * 0.85 + side3.n.z * 2.2 };
         addWorker({ vest: 0xeab308, helmet: 0xfacc15, action: 'walk' }, {
-            action: 'walk', a: w2a, b: w2b, y: 0, speed: 0.42,
+            action: 'walk', a: w2a, b: w2b, y: 0, speed: 1.1,
         });
 
         // 2b. Walking along a second upper-floor / interior path.
         const w3a = { x: cx + (side3.a.x - cx) * 0.42, z: cz + (side3.a.z - cz) * 0.42 };
         const w3b = { x: cx + (long.b.x - cx) * 0.42, z: cz + (long.b.z - cz) * 0.42 };
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, action: 'walk' }, {
-            action: 'walk', a: w3a, b: w3b, y: upperY, speed: 0.31,
+            action: 'walk', a: w3a, b: w3b, y: upperY, speed: 0.9,
         });
 
         // 2c. Walking along the front scaffolding walkway.
         const w4a = { x: long.a.x + long.d.x * long.len * 0.1 + long.n.x * 2.1, z: long.a.z + long.d.z * long.len * 0.1 + long.n.z * 2.1 };
         const w4b = { x: long.a.x + long.d.x * long.len * 0.55 + long.n.x * 2.1, z: long.a.z + long.d.z * long.len * 0.55 + long.n.z * 2.1 };
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, action: 'walk' }, {
-            action: 'walk', a: w4a, b: w4b, y: 0, speed: 0.46,
+            action: 'walk', a: w4a, b: w4b, y: 0, speed: 1.15,
         });
 
         // 3. Carrying blocks between the ground pallet area and the building wall.
         const cA = { x: sitePos.x - 2.2, z: sitePos.z + 1.8 };
         const cB = { x: long.a.x + long.d.x * long.len * 0.45 + long.n.x * 1.9, z: long.a.z + long.d.z * long.len * 0.45 + long.n.z * 1.9 };
         addWorker({ vest: 0xf97316, helmet: 0xf97316, action: 'carry' }, {
-            action: 'carry', a: cA, b: cB, y: 0, speed: 0.32,
+            action: 'carry', a: cA, b: cB, y: 0, speed: 0.72,
         });
 
         // 3b. Second worker carrying blocks from another pallet stack.
         const c2A = { x: sitePos.x - 4.0, z: sitePos.z + 2.8 };
         const c2B = { x: long.a.x + long.d.x * long.len * 0.25 + long.n.x * 1.9, z: long.a.z + long.d.z * long.len * 0.25 + long.n.z * 1.9 };
         addWorker({ vest: 0xeab308, helmet: 0xfacc15, action: 'carry' }, {
-            action: 'carry', a: c2A, b: c2B, y: 0, speed: 0.27,
+            action: 'carry', a: c2A, b: c2B, y: 0, speed: 0.64,
         });
 
         // 4. Thinking (foreman in white helmet, hand on chin).
@@ -673,6 +712,44 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         const lunchPos = { x: sitePos.x - 4.5, z: sitePos.z + 1.4 };
         addWorker({ vest: 0xf97316, helmet: 0xfacc15, shirt: 0x475569, action: 'lunch' }, {
             action: 'lunch', pos: lunchPos, y: 0, yaw: Math.atan2(cx - lunchPos.x, cz - lunchPos.z) + 0.5,
+        });
+
+        // 7. One worker whose trade changes from site to site, so no two sites move alike.
+        const crew = Number(seed) || 1;
+        if (crew % 3 === 0) {
+            // Hammering a block into place at the wall: sharp blows, the body rocking with each hit.
+            const hammerPos = {
+                x: long.a.x + long.d.x * long.len * 0.62 + long.n.x * 1.3,
+                z: long.a.z + long.d.z * long.len * 0.62 + long.n.z * 1.3,
+            };
+            addWorker({ vest: 0xf97316, helmet: 0xfacc15, action: 'hammer' }, {
+                action: 'hammer', pos: hammerPos, y: 0, yaw: Math.atan2(-long.n.x, -long.n.z),
+            });
+        } else if (crew % 3 === 1) {
+            // Shovelling at the foot of the scaffold: bend, scoop, throw it back.
+            const shovelPos = {
+                x: long.a.x + long.d.x * long.len * 0.3 + long.n.x * 3.2,
+                z: long.a.z + long.d.z * long.len * 0.3 + long.n.z * 3.2,
+            };
+            addWorker({ vest: 0xeab308, helmet: 0xfacc15, action: 'shovel' }, {
+                action: 'shovel', pos: shovelPos, y: 0, yaw: Math.atan2(long.n.x, long.n.z),
+            });
+        } else {
+            // Up and down the scaffold, hand over hand.
+            const climbPos = {
+                x: long.a.x + long.d.x * long.len * 0.9 + long.n.x * 0.55,
+                z: long.a.z + long.d.z * long.len * 0.9 + long.n.z * 0.55,
+            };
+            addWorker({ vest: 0xeab308, helmet: 0xfacc15, action: 'climb' }, {
+                action: 'climb', pos: climbPos, y: 0, yaw: Math.atan2(-long.n.x, -long.n.z),
+                climb: Math.min(2.8, Math.max(1.6, height * 0.55)),
+            });
+        }
+
+        // 8. Signalling the crane, arm up and sweeping.
+        const wavePos = { x: sitePos.x + 0.6, z: sitePos.z + 2.4 };
+        addWorker({ vest: 0xf97316, helmet: 0xf8fafc, action: 'wave' }, {
+            action: 'wave', pos: wavePos, y: 0, yaw: Math.atan2(cx - wavePos.x, cz - wavePos.z),
         });
 
         // Place everyone where the clock would put them straight away. The meshes are built at the
@@ -707,68 +784,169 @@ export function animateCranes(root, timeSec) {
         }
     }
     if (hasWorkers) {
-        for (const w of workers) {
-            const t = timeSec + w.phase;
-            const { torso, legL, legR, shinL, shinR, armL, armR, head } = w.rig;
-            if (w.action === 'walk' || w.action === 'carry') {
-                const raw = (Math.sin(t * w.speed) + 1) * 0.5;
-                const dir = Math.cos(t * w.speed) >= 0 ? 1 : -1;
-                w.mesh.position.set(
-                    w.a.x + (w.b.x - w.a.x) * raw,
-                    w.y,
-                    w.a.z + (w.b.z - w.a.z) * raw,
-                );
-                w.mesh.rotation.y = Math.atan2((w.b.x - w.a.x) * dir, (w.b.z - w.a.z) * dir);
-                const stride = Math.sin(t * 5.2);
-                legL.rotation.x = stride * 0.55;
-                legR.rotation.x = -stride * 0.55;
-                if (shinL && shinR) {
-                    const knee = Math.max(0, Math.sin(t * 5.2 + Math.PI * 0.4)) * 0.5;
-                    shinL.rotation.x = knee * 0.65;
-                    shinR.rotation.x = Math.max(0, Math.sin(t * 5.2 + Math.PI + Math.PI * 0.4)) * 0.65;
-                }
-                torso.position.y = Math.abs(stride) * 0.04;
-                if (w.action === 'carry') {
-                    armL.rotation.x = -1.15;
-                    armR.rotation.x = -1.15;
-                    armL.rotation.z = 0.15;
-                    armR.rotation.z = -0.15;
-                } else {
-                    armL.rotation.x = -stride * 0.45;
-                    armR.rotation.x = stride * 0.45;
-                }
-            } else if (w.action === 'think') {
-                w.mesh.position.set(w.pos.x, w.y, w.pos.z);
-                w.mesh.rotation.y = w.yaw;
-                armR.rotation.x = -1.42 + Math.sin(t * 1.4) * 0.06;
-                armR.rotation.z = -0.36;
-                armL.rotation.x = -0.35;
-                armL.rotation.z = 0.25;
-                head.rotation.x = 0.18 + Math.sin(t * 1.1) * 0.08;
-                head.rotation.y = Math.sin(t * 0.65) * 0.22;
-            } else if (w.action === 'inspect') {
-                w.mesh.position.set(w.pos.x, w.y, w.pos.z);
-                w.mesh.rotation.y = w.yaw;
-                head.rotation.x = -0.42 + Math.sin(t * 0.8) * 0.1;
-                head.rotation.y = Math.sin(t * 0.55) * 0.45;
-                armR.rotation.x = -1.05 + Math.sin(t * 0.9) * 0.15;
-                armR.rotation.z = -0.15;
-                armL.rotation.x = -0.18;
-            } else if (w.action === 'lunch') {
-                w.mesh.position.set(w.pos.x, w.y, w.pos.z);
-                w.mesh.rotation.y = w.yaw;
-                const sip = Math.max(0, Math.sin(t * 1.4));
-                const bite = Math.max(0, Math.sin(t * 1.4 + Math.PI));
-                armR.rotation.x = -0.55 - sip * 0.95;
-                armR.rotation.z = -0.18;
-                armL.rotation.x = -0.55 - bite * 0.95;
-                armL.rotation.z = 0.18;
-                head.rotation.x = (sip + bite) * 0.12;
-                head.rotation.y = Math.sin(t * 0.5) * 0.18;
-            }
-        }
+        for (const w of workers) poseWorker(w, timeSec);
     }
     return true;
+}
+
+/**
+ * One worker's pose at `timeSec`: where he stands, and what every joint does.
+ *
+ * Poses are written as a handful of joint angles — hip, knee, shoulder, elbow — rather than one limb
+ * swinging from the shoulder, which is what makes a walk read as walking and a hammer blow read as a
+ * blow. Every worker carries his own `pace` (how briskly he works) and `amp` (how big the movement
+ * is), so a crew never moves in lockstep. Called every frame, so it stays allocation-free.
+ */
+function poseWorker(w, timeSec) {
+    const t = timeSec + w.phase;
+    const { torso, legL, legR, shinL, shinR, armL, armR, elbowL, elbowR, head } = w.rig;
+    const pace = w.pace || 1;
+    const amp = w.amp || 1;
+
+    // Every pose starts from rest and only sets the joints it moves.
+    torso.position.set(0, 0, 0);
+    torso.rotation.set(0, 0, 0);
+    head.rotation.set(0, 0, 0);
+    for (const joint of [legL, legR, shinL, shinR, armL, armR, elbowL, elbowR]) {
+        if (joint) joint.rotation.set(0, 0, 0);
+    }
+
+    const stand = () => {
+        w.mesh.position.set(w.pos.x, w.y, w.pos.z);
+        w.mesh.rotation.y = w.yaw;
+    };
+
+    if (w.action === 'walk' || w.action === 'carry') {
+        // A site walk, paced in metres a second, with one step per stride of ground covered so his
+        // boots stay planted (workerGait.js). One full gait cycle is two steps.
+        const length = Math.hypot(w.b.x - w.a.x, w.b.z - w.a.z);
+        const gait = walkAlong(t, (w.speed || 1) * pace, length,
+            w.action === 'carry' ? CARRY_STEP_M : WALK_STEP_M);
+        const cycle = gait.cycle;
+        const stride = Math.sin(cycle);
+        const raw = gait.along;
+        const dir = gait.dir;
+        w.mesh.position.set(w.a.x + (w.b.x - w.a.x) * raw, w.y, w.a.z + (w.b.z - w.a.z) * raw);
+        w.mesh.rotation.y = Math.atan2((w.b.x - w.a.x) * dir, (w.b.z - w.a.z) * dir);
+        // Thigh swings, the knee folds on the back swing so the boot lifts clear of the ground.
+        legL.rotation.x = stride * 0.66 * amp;
+        legR.rotation.x = -stride * 0.66 * amp;
+        shinL.rotation.x = Math.max(0, -stride) * 0.95;
+        shinR.rotation.x = Math.max(0, stride) * 0.95;
+        // Pelvis dips between steps instead of the whole body hopping off the floor.
+        torso.position.y = -Math.abs(Math.cos(cycle)) * 0.022;
+        head.rotation.y = Math.sin(cycle * 0.5) * 0.09;
+        if (w.action === 'carry') {
+            // Both arms under the load, elbows folded, leaning back under the weight.
+            armL.rotation.x = -0.58;
+            armR.rotation.x = -0.58;
+            armL.rotation.z = 0.22;
+            armR.rotation.z = -0.22;
+            elbowL.rotation.x = -1.24;
+            elbowR.rotation.x = -1.24;
+            torso.rotation.x = -0.07;
+            torso.position.y -= 0.012;
+        } else {
+            armL.rotation.x = -stride * 0.55 * amp;
+            armR.rotation.x = stride * 0.55 * amp;
+            armL.rotation.z = 0.07;
+            armR.rotation.z = -0.07;
+            elbowL.rotation.x = -0.28 - Math.max(0, stride) * 0.32;
+            elbowR.rotation.x = -0.28 - Math.max(0, -stride) * 0.32;
+            torso.rotation.x = 0.05;
+        }
+    } else if (w.action === 'hammer') {
+        // Two beats: lift the hammer, then hit. The body drops into the blow and snaps back off it.
+        const beat = (t * 0.85 * pace) % 1;
+        const lift = beat < 0.7 ? Math.sin((beat / 0.7) * Math.PI * 0.5) : 0;
+        const hit = beat < 0.7 ? 0 : Math.sin(((beat - 0.7) / 0.3) * Math.PI);
+        stand();
+        armR.rotation.x = -0.35 - lift * 1.7 + hit * 0.5;
+        armR.rotation.z = -0.16;
+        elbowR.rotation.x = -0.35 - lift * 1.3;
+        armL.rotation.x = -1.0 - lift * 0.12;
+        armL.rotation.z = 0.3;
+        elbowL.rotation.x = -1.15;
+        torso.rotation.x = 0.12 + lift * 0.16 - hit * 0.24;
+        torso.position.y = -hit * 0.035;
+        head.rotation.x = -0.1 + hit * 0.22;
+        legL.rotation.x = -0.12;
+        legR.rotation.x = 0.16;
+        shinR.rotation.x = 0.18;
+    } else if (w.action === 'shovel') {
+        // Bent over the pile: scoop, straighten, throw it back over the shoulder.
+        const beat = (t * 0.5 * pace) % 1;
+        const dig = Math.sin(beat * Math.PI);
+        const toss = Math.max(0, Math.sin((beat - 0.45) * Math.PI * 1.8));
+        stand();
+        torso.rotation.x = 0.46 - dig * 0.3 - toss * 0.36;
+        armL.rotation.x = -0.5 - dig * 0.45 - toss * 0.5;
+        armR.rotation.x = -0.72 - dig * 0.4 - toss * 0.55;
+        armL.rotation.z = 0.18;
+        armR.rotation.z = -0.16;
+        elbowL.rotation.x = -0.9;
+        elbowR.rotation.x = -1.0;
+        legL.rotation.x = 0.18;
+        legR.rotation.x = -0.12;
+        shinL.rotation.x = 0.24;
+        head.rotation.x = 0.12;
+    } else if (w.action === 'wave') {
+        // Signalling the crane: arm up, hand sweeping, head tipping back to watch the jib.
+        stand();
+        armR.rotation.x = -2.45;
+        armR.rotation.z = -0.3 + Math.sin(t * 3.1 * pace) * 0.5;
+        elbowR.rotation.x = -0.55;
+        armL.rotation.x = -0.22;
+        armL.rotation.z = 0.12;
+        elbowL.rotation.x = -0.2;
+        head.rotation.x = -0.16;
+        head.rotation.y = Math.sin(t * 0.9) * 0.18;
+    } else if (w.action === 'climb') {
+        // Up the scaffold, hand over hand, then down again on the next run.
+        const climb = (t * 0.13 * pace) % 1;
+        const step = Math.sin(climb * Math.PI * 8);
+        w.mesh.position.set(w.pos.x, w.y + climb * (w.climb || 2.6), w.pos.z);
+        w.mesh.rotation.y = w.yaw;
+        armL.rotation.x = -2.35 + step * 0.55;
+        armR.rotation.x = -2.35 - step * 0.55;
+        elbowL.rotation.x = -0.85;
+        elbowR.rotation.x = -0.85;
+        legL.rotation.x = -0.45 + step * 0.4;
+        legR.rotation.x = -0.45 - step * 0.4;
+        shinL.rotation.x = 0.75;
+        shinR.rotation.x = 0.75;
+        torso.rotation.x = -0.08;
+    } else if (w.action === 'think') {
+        stand();
+        armR.rotation.x = -1.42 + Math.sin(t * 1.4 * pace) * 0.06;
+        armR.rotation.z = -0.36;
+        elbowR.rotation.x = -2.1;
+        armL.rotation.x = -0.35;
+        armL.rotation.z = 0.25;
+        elbowL.rotation.x = -0.5;
+        head.rotation.x = 0.18 + Math.sin(t * 1.1) * 0.08;
+        head.rotation.y = Math.sin(t * 0.65) * 0.22;
+    } else if (w.action === 'inspect') {
+        stand();
+        head.rotation.x = -0.42 + Math.sin(t * 0.8) * 0.1;
+        head.rotation.y = Math.sin(t * 0.55) * 0.45;
+        armR.rotation.x = -1.05 + Math.sin(t * 0.9) * 0.15;
+        armR.rotation.z = -0.15;
+        elbowR.rotation.x = -0.9;
+        armL.rotation.x = -0.18;
+    } else if (w.action === 'lunch') {
+        stand();
+        const sip = Math.max(0, Math.sin(t * 1.4));
+        const bite = Math.max(0, Math.sin(t * 1.4 + Math.PI));
+        armR.rotation.x = -0.55 - sip * 0.95;
+        armR.rotation.z = -0.18;
+        elbowR.rotation.x = -0.9 - sip * 0.9;
+        armL.rotation.x = -0.55 - bite * 0.95;
+        armL.rotation.z = 0.18;
+        elbowL.rotation.x = -0.9 - bite * 0.9;
+        head.rotation.x = (sip + bite) * 0.12;
+        head.rotation.y = Math.sin(t * 0.5) * 0.18;
+    }
 }
 
 /** A #rrggbb colour darkened by a share `k` (0..1), as a CSS colour for canvas painting. */
@@ -939,13 +1117,34 @@ function signTexture(text, edge) {
 }
 
 /**
+ * `rects` — pieces of one wall face as {t0,t1,y0,y1} (t along the edge, y up) — with `hole` taken out of
+ * them: the pieces beside it, and the piece over and under it.
+ */
+function cutHoles(rects, hole) {
+    const next = [];
+    for (const r of rects) {
+        if (r.t1 <= hole.t0 + 1e-4 || r.t0 >= hole.t1 - 1e-4 || r.y1 <= hole.y0 + 1e-4 || r.y0 >= hole.y1 - 1e-4) {
+            next.push(r);
+            continue;
+        }
+        if (hole.t0 > r.t0 + 1e-4) next.push({ t0: r.t0, t1: hole.t0, y0: r.y0, y1: r.y1 });
+        if (r.t1 > hole.t1 + 1e-4) next.push({ t0: hole.t1, t1: r.t1, y0: r.y0, y1: r.y1 });
+        const ot0 = Math.max(r.t0, hole.t0);
+        const ot1 = Math.min(r.t1, hole.t1);
+        if (hole.y0 > r.y0 + 1e-4) next.push({ t0: ot0, t1: ot1, y0: r.y0, y1: hole.y0 });
+        if (r.y1 > hole.y1 + 1e-4) next.push({ t0: ot0, t1: ot1, y0: hole.y1, y1: r.y1 });
+    }
+    return next;
+}
+
+/**
  * A building's outside as it looks (Building Studio): walls painted with its front (windows, arches or
  * pillars, one tile a bay and a storey), its roof (flat, sloped or curved, in its colour), and at its
  * doors a canopy, the sign over the main entrance and a ramp up to it when it has them.
  * `ring`: the outline in scene coordinates ({x, z}); `doors`: [{a, b, normalDeg}] in scene coordinates.
  * Returns the height of the top of the roof.
  */
-export function drawBuildingExterior(into, { ring, height, floors, look, doors = [], studio = null }) {
+export function drawBuildingExterior(into, { ring, height, floors, look, doors = [], studio = null, lobby = true }) {
     const levels = Math.max(1, Number(floors) || Math.round(height / 3.2) || 1);
     const storeyH = height / levels;
     const xray = Boolean(studio?.showInterior);
@@ -958,33 +1157,34 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
         side: THREE.DoubleSide,
         ...(xray ? { transparent: true, opacity: 0.2, depthWrite: false } : {}),
     });
+    // A door is an opening, not a picture of one: every door gets a real hole in its wall, so the
+    // glass leaf looks into the building instead of at the wall it is hung on. (The studio branch
+    // adds its window items to the same map, keeping one mesh per wall edge for raycasting.)
+    const doorH = Math.min(DOOR_HEIGHT_M, height * 0.85);
+    const holes = new Map();
+    const addHole = (edge, t0, t1, y0, y1) => {
+        if (edge == null || !ring[edge]) return;
+        const ct0 = Math.max(0, Math.min(1, t0));
+        const ct1 = Math.max(0, Math.min(1, t1));
+        const cy0 = Math.max(0, Math.min(height, y0));
+        const cy1 = Math.max(0, Math.min(height, y1));
+        if (ct1 - ct0 < 1e-4 || cy1 - cy0 < 1e-4) return;
+        if (!holes.has(edge)) holes.set(edge, []);
+        holes.get(edge).push({ t0: ct0, t1: ct1, y0: cy0, y1: cy1 });
+    };
+    for (const d of doors) {
+        if (d.edge == null || !ring[d.edge]) continue;
+        const a = ring[d.edge];
+        const b = ring[(d.edge + 1) % ring.length];
+        const ex = b.x - a.x;
+        const ez = b.z - a.z;
+        const len2 = ex * ex + ez * ez;
+        if (!(len2 > 1e-6)) continue;
+        const tA = ((d.a.x - a.x) * ex + (d.a.z - a.z) * ez) / len2;
+        const tB = ((d.b.x - a.x) * ex + (d.b.z - a.z) * ez) / len2;
+        addHole(d.edge, Math.min(tA, tB), Math.max(tA, tB), 0, doorH);
+    }
     if (studio) {
-        // Cut real doorway and window openings into the studio walls so glass doors/windows and interiors are visible
-        // through them, while keeping one mesh per wall edge for raycasting (studioWallEdge).
-        const doorH = Math.min(DOOR_HEIGHT_M, height * 0.85);
-        const holes = new Map();
-        const addHole = (edge, t0, t1, y0, y1) => {
-            if (edge == null || !ring[edge]) return;
-            const ct0 = Math.max(0, Math.min(1, t0));
-            const ct1 = Math.max(0, Math.min(1, t1));
-            const cy0 = Math.max(0, Math.min(height, y0));
-            const cy1 = Math.max(0, Math.min(height, y1));
-            if (ct1 - ct0 < 1e-4 || cy1 - cy0 < 1e-4) return;
-            if (!holes.has(edge)) holes.set(edge, []);
-            holes.get(edge).push({ t0: ct0, t1: ct1, y0: cy0, y1: cy1 });
-        };
-        for (const d of doors) {
-            if (d.edge == null || !ring[d.edge]) continue;
-            const a = ring[d.edge];
-            const b = ring[(d.edge + 1) % ring.length];
-            const ex = b.x - a.x;
-            const ez = b.z - a.z;
-            const len2 = ex * ex + ez * ez;
-            if (!(len2 > 1e-6)) continue;
-            const tA = ((d.a.x - a.x) * ex + (d.a.z - a.z) * ez) / len2;
-            const tB = ((d.b.x - a.x) * ex + (d.b.z - a.z) * ez) / len2;
-            addHole(d.edge, Math.min(tA, tB), Math.max(tA, tB), 0, doorH);
-        }
         for (const item of look.items || []) {
             if (!item || (!item.type?.startsWith('window_') && !item.type?.startsWith('door_'))) continue;
             const spec = ITEM_BY_TYPE[item.type];
@@ -1021,22 +1221,7 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
                 uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
             };
             let rects = [{ t0: 0, t1: 1, y0: 0, y1: height }];
-            for (const h of holes.get(i) || []) {
-                const next = [];
-                for (const r of rects) {
-                    if (r.t1 <= h.t0 + 1e-4 || r.t0 >= h.t1 - 1e-4 || r.y1 <= h.y0 + 1e-4 || r.y0 >= h.y1 - 1e-4) {
-                        next.push(r);
-                        continue;
-                    }
-                    if (h.t0 > r.t0 + 1e-4) next.push({ t0: r.t0, t1: h.t0, y0: r.y0, y1: r.y1 });
-                    if (r.t1 > h.t1 + 1e-4) next.push({ t0: h.t1, t1: r.t1, y0: r.y0, y1: r.y1 });
-                    const ot0 = Math.max(r.t0, h.t0);
-                    const ot1 = Math.min(r.t1, h.t1);
-                    if (h.y0 > r.y0 + 1e-4) next.push({ t0: ot0, t1: ot1, y0: r.y0, y1: h.y0 });
-                    if (r.y1 > h.y1 + 1e-4) next.push({ t0: ot0, t1: ot1, y0: h.y1, y1: r.y1 });
-                }
-                rects = next;
-            }
+            for (const h of holes.get(i) || []) rects = cutHoles(rects, h);
             for (const r of rects) {
                 pushSeg(r.t0, r.t1, r.y0, r.y1);
             }
@@ -1064,20 +1249,74 @@ export function drawBuildingExterior(into, { ring, height, floors, look, doors =
             });
         }
     } else {
+        // The plain outside: one tiled facade per edge, cut around every doorway so the opening is
+        // real (with the door's glass you see the lobby inside, not the wall the door is hung on).
         const pos = [];
         const uv = [];
         ring.forEach((a, i) => {
             const b = ring[(i + 1) % ring.length];
-            const u = Math.hypot(b.x - a.x, b.z - a.z) / BAY_M;
-            const v = height / storeyH;
-            pos.push(a.x, 0, a.z, b.x, 0, b.z, b.x, height, b.z, a.x, 0, a.z, b.x, height, b.z, a.x, height, a.z);
-            uv.push(0, 0, u, 0, u, v, 0, 0, u, v, 0, v);
+            const uMax = Math.hypot(b.x - a.x, b.z - a.z) / BAY_M;
+            const pushSeg = (t0, t1, y0, y1) => {
+                if (t1 - t0 < 1e-4 || y1 - y0 < 1e-4) return;
+                const x0 = a.x + (b.x - a.x) * t0;
+                const z0 = a.z + (b.z - a.z) * t0;
+                const x1 = a.x + (b.x - a.x) * t1;
+                const z1 = a.z + (b.z - a.z) * t1;
+                const v0 = y0 / storeyH;
+                const v1 = y1 / storeyH;
+                pos.push(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y0, z0, x1, y1, z1, x0, y1, z0);
+                uv.push(t0 * uMax, v0, t1 * uMax, v0, t1 * uMax, v1, t0 * uMax, v0, t1 * uMax, v1, t0 * uMax, v1);
+            };
+            let rects = [{ t0: 0, t1: 1, y0: 0, y1: height }];
+            for (const h of holes.get(i) || []) rects = cutHoles(rects, h);
+            for (const r of rects) pushSeg(r.t0, r.t1, r.y0, r.y1);
         });
         const walls = new THREE.BufferGeometry();
         walls.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         walls.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         walls.computeVertexNormals();
         into.add(new THREE.Mesh(walls, wallMat));
+    }
+
+    // Behind every doorway: a small plain lobby — floor, back wall and two sides — merged into one
+    // mesh, so the door's glass looks into a room instead of at the inner face of the shell.
+    // (A studio building brings its own interior, so it is left alone.) One extra draw call.
+    if (!studio && lobby && doors.length) {
+        const lobby = [];
+        const floorQuad = (p, q, r, s, y) => {
+            lobby.push(p.x, y, p.z, q.x, y, q.z, r.x, y, r.z, p.x, y, p.z, r.x, y, r.z, s.x, y, s.z);
+        };
+        const faceQuad = (p, q, y0, y1) => {
+            lobby.push(p.x, y0, p.z, q.x, y0, q.z, q.x, y1, q.z, p.x, y0, p.z, q.x, y1, q.z, p.x, y1, p.z);
+        };
+        for (const d of doors) {
+            const len = Math.hypot(d.b.x - d.a.x, d.b.z - d.a.z) || 1;
+            const dir = { x: (d.b.x - d.a.x) / len, z: (d.b.z - d.a.z) / len };
+            const rad = (d.normalDeg * Math.PI) / 180;
+            const inside = { x: -Math.sin(rad), z: Math.cos(rad) };
+            const halfW = len / 2 + 0.3;
+            const depth = 3.2;
+            const c = { x: (d.a.x + d.b.x) / 2, z: (d.a.z + d.b.z) / 2 };
+            const at = (s, k) => ({
+                x: c.x + dir.x * halfW * s + inside.x * k,
+                z: c.z + dir.z * halfW * s + inside.z * k,
+            });
+            const l0 = at(-1, 0);
+            const r0 = at(1, 0);
+            const l1 = at(-1, depth);
+            const r1 = at(1, depth);
+            floorQuad(l0, r0, r1, l1, 0.03);
+            floorQuad(l0, r0, r1, l1, doorH); // ceiling, so it reads as a room and not a hole in the sky
+            faceQuad(l1, r1, 0, doorH);
+            faceQuad(l0, l1, 0, doorH);
+            faceQuad(r0, r1, 0, doorH);
+        }
+        const lobbyGeo = new THREE.BufferGeometry();
+        lobbyGeo.setAttribute('position', new THREE.Float32BufferAttribute(lobby, 3));
+        lobbyGeo.computeVertexNormals();
+        into.add(new THREE.Mesh(lobbyGeo, new THREE.MeshStandardMaterial({
+            color: 0xd7d2c7, roughness: 0.95, side: THREE.DoubleSide,
+        })));
     }
 
     // Roof: the rings from the eave to the top (src/buildingAppearance.js), joined side by side, and the top.
@@ -1615,6 +1854,8 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 doors: doorFrames(b.polygon, b.doors).map((d) => ({
                     a: xz(d.a.lat, d.a.lng), b: xz(d.b.lat, d.b.lng), normalDeg: d.normalDeg, edge: d.edge,
                 })),
+                // The route building has its own rooms on every floor: a lobby wall would block the way in.
+                lobby: false,
             });
         }
         const name = screenLabel(b.short_name || b.name, { bg: '#16161b', fg: '#ffffff', icon: 'building', border: 'rgba(255, 255, 255, 0.28)' }, 0.05);
@@ -1634,6 +1875,11 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         }
     }
 
+    // Footprints in scene coordinates, for the construction sites: a site worker is kept out of every
+    // other building (workerPaths.js) when the scene is built, not per frame.
+    const footprints = (buildings || [])
+        .filter((b) => Array.isArray(b.polygon) && b.polygon.length >= 3)
+        .map((b) => ({ id: b.id, ring: b.polygon.map((p) => xz(p.lat, p.lng)) }));
     // Every other building on campus, for a sense of where you are: solid at its real height as its
     // department dressed it (Building Studio), with a small name (planned ones are not built yet, so not drawn).
     for (const b of buildings || []) {
@@ -1642,7 +1888,8 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const height = buildingHeightM(b);
         if (b.status === 'under_construction') {
             // Being built: a frame with hollow-block walls going up, scaffolding, and crane / workers.
-            drawConstructionSite(group, ring, height, b.floors, b.id, b.construction_style || 'crane');
+            drawConstructionSite(group, ring, height, b.floors, b.id, b.construction_style || 'crane',
+                footprints.filter((f) => f.id !== b.id).map((f) => f.ring));
         }
         // Its outside as its department dressed it (Building Studio), or the plain look with windows.
         const roofTop = b.status === 'under_construction' ? height : drawBuildingExterior(group, {

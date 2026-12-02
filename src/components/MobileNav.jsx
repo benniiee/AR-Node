@@ -30,7 +30,7 @@ import { bordersWithGates } from '../campusObjects';
 import { startBearing } from '../routeArrows';
 import { sunPosition, roofLiftM } from '../sunShadow';
 import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
-import { nodePlaceLabel, floorCountLabel, buildingAt, buildingFloors, pointInPolygon, bridgeDeckHeightM } from '../campusGeometry';
+import { nodePlaceLabel, floorCountLabel, buildingAt, buildingFloors, pointInPolygon, bridgeDeckHeightM, groundPointUnderTap } from '../campusGeometry';
 import { LIST_CSS, bindScrollCue } from './ScrollWindow';
 import SatelliteControl, { SATELLITE_CSS } from './SatelliteControl';
 import { useSatelliteSettings, useSatelliteLayer } from '../useSatellite';
@@ -299,6 +299,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         [nodes, activeFloor],
     );
     const [userLocation, setUserLocation] = useState(null);
+    const hasPosition = Boolean(userLocation);
     // Desktop free-roam (WASD) reports its walked position here. It is a
     // *virtual* fix rather than a GPS one, but it is treated identically
     // downstream: the route is recomputed from it, so Dijkstra re-anchors
@@ -325,6 +326,9 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         () => (effectiveUser ? buildingAt(routableBuildings(buildings), effectiveUser.latitude, effectiveUser.longitude) : null),
         [effectiveUser, buildings],
     );
+    // The buildings a placed pin can stand in, for the map's tap handler (bound once, so read by ref).
+    const pinBuildingsRef = useRef([]);
+    pinBuildingsRef.current = routableBuildings(buildings);
     const pickerFloors = useMemo(() => {
         if (userBuilding) return buildingFloors(userBuilding);
         if (activeFloor === 0) return [];
@@ -438,7 +442,9 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
             setNoticePill({ text: 'Loading the campus map', tone: 'info', persist: true, busy: true, key: 'loading' });
             return;
         }
-        if (noRoute) {
+        // With a position, the footer already says "No route from here" and why; a toast saying it
+        // again (beside the weather pill saying it a third time) only covered the map.
+        if (noRoute && !hasPosition) {
             setNoticePill({ text: noRoute, tone: 'attention', key: `noroute:${Date.now()}` });
             return;
         }
@@ -453,7 +459,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         }
         setNoticePill(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [loading, error, noRoute, offlineCopy?.savedAt]);
+    }, [loading, error, noRoute, offlineCopy?.savedAt, hasPosition]);
 
     // The destination picker is a custom menu rather than a native <select>
     // so its open/close and option-entry motion stay consistent across mobile
@@ -1031,10 +1037,19 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         routeLayerRef.current = paneLayerGroup('campusTop').addTo(map);
         mapInstance.current = map;
 
-        map.on('click', (e) => {
+        // Placing the pin. 'preclick', not 'click': a building's popup stops the click, so a tap on a
+        // building never reached the map and the pin could not go inside one. While placing, taps place
+        // the pin and no building popup opens. A tap on a raised (2.5D) roof or wall means a spot
+        // inside that building on the ground, so the floor picker then offers its floors.
+        map.on('preclick', (e) => {
             if (!testLocRef.current) return;
             const { lat, lng } = e.latlng;
-            adoptLocation({ latitude: lat, longitude: lng, accuracy: 5, source: 'pin' });
+            const inside = groundPointUnderTap(lat, lng, pinBuildingsRef.current,
+                (b) => (b.status === 'planned' ? 0 : floorLiftDeg(b, Math.max(1, Number(b.floors) || 1))));
+            adoptLocation({ latitude: inside ? inside.lat : lat, longitude: lng, accuracy: 5, source: 'pin' });
+        });
+        map.on('popupopen', (e) => {
+            if (testLocRef.current) map.closePopup(e.popup);
         });
 
         return undefined;
@@ -1536,11 +1551,11 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     };
 
     // Staged launch into the 3D view:
-    //   0 ms     button shows Loading, the map glides under the fix
-    //   650 ms   panels slide away, the map zooms into the dot, the overlay
-    //            ("Loading into AR View") fades in over it
-    //   1300 ms  the AR view mounts behind the overlay
-    //   1900 ms  the overlay fades out onto the camera screen
+    //   0 ms     button shows Loading, the map glides under the fix (glideToFix)
+    //   glide +0      panels slide away, the map zooms into the dot, the overlay
+    //                 ("Loading into AR View") fades in over it
+    //   glide +650    the AR view mounts behind the overlay
+    //   glide +1250   the overlay fades out onto the camera screen
     // Coming back reverses it with a shorter "Back to the 2D map" overlay.
     const launch3D = () => {
         if (!route || !userLocation || leaving || launching || showAR) return;
@@ -1548,20 +1563,65 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         // Fresh local trail for every 3D session.
         try { sessionStorage.removeItem('ar-cam-log'); } catch { /* private mode */ }
         setLaunching(true);
-        const map = mapInstance.current;
-        if (map && Number.isFinite(userLocation.latitude) && Number.isFinite(userLocation.longitude)) {
-            try {
-                map.flyTo([userLocation.latitude, userLocation.longitude], CAMPUS_MAX_ZOOM, { duration: 0.6 });
-            } catch { /* map not ready, skip the glide */ }
-        }
-        later(() => { aimPushIn(); setLeaving(true); showScene('enter'); }, 650);
-        later(() => {
-            setArRoute(route);
-            setArKey((k) => k + 1);
-            setShowAR(true);
-        }, 1300);
-        later(hideScene, 1900);
+        // The push-in starts only once the glide has really ended: cutting a fly-to off at a fixed
+        // time (map.stop) left the map wherever it was on a slow phone, and the push then swooped
+        // diagonally onto an off-centre dot.
+        glideToFix().then(() => {
+            if (!mapInstance.current) return;
+            aimPushIn();
+            setLeaving(true);
+            showScene('enter');
+            later(() => {
+                setArRoute(route);
+                setArKey((k) => k + 1);
+                setShowAR(true);
+            }, 650);
+            later(hideScene, 1250);
+        });
     };
+
+    // Brings the user's dot to the centre at full zoom the shortest way: nothing if it is already
+    // there, a plain pan when only the position differs, one smooth zoom when the zoom differs
+    // (flyTo's zoom-out-and-back arc read as a stumble over a few metres), an instant jump under
+    // reduced motion. Resolves on the map's own moveend, with a timeout in case none comes.
+    const glideToFix = () => new Promise((resolve) => {
+        const map = mapInstance.current;
+        if (!map || !userLocation || !Number.isFinite(userLocation.latitude) || !Number.isFinite(userLocation.longitude)) {
+            resolve();
+            return;
+        }
+        const target = [userLocation.latitude, userLocation.longitude];
+        const size = map.getSize();
+        const point = map.latLngToContainerPoint(target);
+        const offCentre = Math.hypot(point.x - size.x / 2, point.y - size.y / 2);
+        const zoomGap = Math.abs(map.getZoom() - CAMPUS_MAX_ZOOM);
+        if (zoomGap < 0.01 && offCentre < 12) {
+            resolve();
+            return;
+        }
+        const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        let settled = false;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            map.off('moveend', done);
+            resolve();
+        };
+        later(done, 1100);
+        try {
+            if (reduce) {
+                map.setView(target, CAMPUS_MAX_ZOOM, { animate: false });
+                done();
+                return;
+            }
+            map.once('moveend', done);
+            if (zoomGap < 0.01) map.panTo(target, { animate: true, duration: 0.45, easeLinearity: 0.2 });
+            else if (zoomGap <= 4) map.setView(target, CAMPUS_MAX_ZOOM, { animate: true });
+            else map.flyTo(target, CAMPUS_MAX_ZOOM, { duration: 0.7 });
+        } catch {
+            done(); // map not ready: skip the glide
+        }
+    });
 
     const exitingRef = useRef(false);
     const exit3D = () => {
@@ -1939,9 +1999,16 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     border-radius: ${PANEL_RADIUS}px;
                     /* The card itself clears the notch — padding belongs to the
                        card's content, not to the screen edge. */
-                    margin: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
-                    padding: 8px;
-                    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+                    /* 10px on all four sides — including the 10px under the card, so its outline does
+                       not sit on the map's top edge while the other three sides float. */
+                    margin: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
+                    /* 12px round the bar, not 8: the destination field and the buttons inside it are
+                       rounded cards of their own, and at 8px their outlines crowded the bar's edge. */
+                    padding: 12px;
+                    background-image: var(--liquid-fill);
+                    /* Chrome over the map: lip + contact + ambient, at the card size (not the dialog
+                       size), so two bars on a phone still read as two bars, not as a stack of steps. */
+                    box-shadow: var(--liquid-edge), var(--shadow-liquid-sm);
                 }
                 /* Footer: one row. Status tile, what is happening (one headline
                    and one quiet line), then the actions as one button group,
@@ -1980,9 +2047,14 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     backdrop-filter: blur(18px) saturate(140%);
                     border: 1px solid rgba(255, 255, 255, 0.07);
                     border-radius: ${PANEL_RADIUS}px;
-                    margin: 0 max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-                    padding: 10px 12px;
-                    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
+                    /* Same 10px above the card as below it, so its outline does not sit on the map. */
+                    margin: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+                    /* Same 12px as the header: the icon tile, the text and the button group are
+                       rounded themselves, so a 10px inset left their outlines on the bar's edge. */
+                    padding: 12px;
+                    background-image: var(--liquid-fill);
+                    /* Docked to the bottom edge, so its lip and its light fall upwards, into the map. */
+                    box-shadow: var(--liquid-edge), var(--shadow-liquid-up);
                 }
                 /* Floor picker: a compact glass elevator panel over the map.
                    Chips stay ≥36px so they clear the touch-target minimum. */
@@ -1995,7 +2067,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     -webkit-backdrop-filter: blur(14px) saturate(140%);
                     backdrop-filter: blur(14px) saturate(140%);
                     border: 1px solid rgba(255, 255, 255, 0.10);
-                    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+                    box-shadow: var(--liquid-edge-quiet), var(--shadow-hard-sm);
                     overflow-x: auto; scrollbar-width: none;
                 }
                 .mnav-floor::-webkit-scrollbar { display: none; }
@@ -2012,7 +2084,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                 .mnav-stair-main { font-weight: 800; }
                 .mnav-stair-sub { font-weight: 500; color: rgba(255,255,255,0.65); }
                 .mnav-floorask { position: absolute; inset: 0; z-index: 1500; display: grid; place-items: end center; padding: 12px; background: rgba(0,0,0,0.45); }
-                .mnav-floorask-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: ${PANEL_RADIUS}px; background: rgba(12,12,16,0.96); border: 1px solid ${C.hairline}; box-shadow: 0 16px 40px rgba(0,0,0,0.55); }
+                .mnav-floorask-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: ${PANEL_RADIUS}px; background: rgba(12,12,16,0.96); border: 1px solid ${C.hairline}; box-shadow: var(--liquid-edge), var(--shadow-liquid); }
                 .mnav-floorask-title { margin: 0; font-size: ${TYPE.title}; font-weight: 800; color: #fff; }
                 .mnav-floorask-text { margin: 0; font-size: ${TYPE.sub}; color: ${C.muted}; line-height: 1.4; }
                 .mnav-floorask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2036,9 +2108,20 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     border-color: rgba(74, 222, 128, 0.75);
                 }
                 /* Shared tap states — identical to the 3D view's .ar-btn. */
-                .mbtn { ${btnBase} }
+                /* Every button in the app: a liquid face (gradient + specular top edge) sitting on a
+                   hard offset, so a press moves it down into the page instead of only shrinking it. */
+                .mbtn {
+                    ${btnBase}
+                    background-image: var(--liquid-fill-quiet);
+                    box-shadow: var(--liquid-edge-quiet), var(--shadow-hard-sm);
+                    transition: background-color 0.15s ease, transform 0.15s var(--ease-out),
+                        box-shadow 0.15s var(--ease-out), opacity 0.2s ease, filter 0.15s ease;
+                }
                 .mbtn:hover { filter: brightness(1.12); }
-                .mbtn:active { transform: scale(${TAP.activeScale}); }
+                .mbtn:active {
+                    transform: translateY(var(--hard-offset)) scale(0.99);
+                    box-shadow: var(--liquid-edge-quiet), 0 0 0 rgba(0, 0, 0, 0);
+                }
                 .mbtn:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
                 .mbtn:disabled { opacity: ${TAP.disabledOpacity}; cursor: not-allowed; transform: none !important; }
                 .mbtn[aria-busy="true"]:disabled { opacity: 1; cursor: progress; }
@@ -2089,6 +2172,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     background: ${C.glass}; border: 1px solid ${C.hairline}; box-shadow: ${ELEVATION.float};
                     -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
                 }
+                .mnav-sat { background-image: var(--liquid-fill); box-shadow: var(--liquid-edge), var(--shadow-hard-sm); }
                 .mnav-sat .sat-row, .mnav-sat .sat-note { padding: 0 6px; }
                 /* The floor picker owns the bottom-left corner: sit just above it. */
                 .mnav-sat.above-floors { bottom: calc(12px + 54px + 8px); }
@@ -2106,6 +2190,29 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                 @media (max-width: 900px) {
                     .mnav-bottom-stack { bottom: calc(10px + 66px + 8px); max-width: calc(100% - 20px); }
                     .mnav-bottom-stack.above-floors { bottom: calc(12px + 54px + 8px + 66px + 8px); }
+                }
+                @media (max-width: 640px) and (min-height: 521px) {
+                    .mnav-sat { width: 172px; }
+                    .mnav-bottom-stack.is-row {
+                        left: auto; right: max(10px, env(safe-area-inset-right)); bottom: 10px; transform: none;
+                        flex-direction: row; align-items: center; justify-content: flex-end;
+                        max-width: calc(100% - 172px - 28px);
+                    }
+                    .mnav-bottom-stack.is-row.above-floors { bottom: calc(12px + 54px + 8px); }
+                    .mnav-bottom-stack.is-row .route-bar { padding: 4px; }
+                    .mnav-bottom-stack.is-row .route-bar-btn { padding: 0 12px; }
+                    /* The weather keeps its coloured icon; its words stay for screen readers. */
+                    .mnav-bottom-stack.is-row .wx-pill-wrap { order: 2; }
+                    .mnav-bottom-stack.is-row .wx-pill { width: ${TAP.minHeight}; padding: 0; justify-content: center; gap: 0; }
+                    .mnav-bottom-stack.is-row .wx-pill > span { flex: none !important; justify-content: center; }
+                    .mnav-bottom-stack.is-row .wx-pill > span > span {
+                        position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+                    }
+                    .mnav-bottom-stack.is-row .wx-pill-chevron { display: none; }
+                    .mnav-bottom-stack.is-row .wx-panel { left: auto; right: 0; transform: none; animation-name: uiFadeUp; }
+                    /* The row takes the bottom-right corner, so the map credit moves to the top right. */
+                    .mnav-mapwrap:has(.mnav-bottom-stack.is-row) .leaflet-bottom.leaflet-right { top: 0; bottom: auto; }
+                    .mnav-mapwrap:has(.mnav-bottom-stack.is-row) .leaflet-control-attribution { white-space: nowrap; }
                 }
                 /* Landscape phones: the map is short, so the stack sits bottom-right beside Map / Satellite. */
                 @media (max-height: 520px) and (min-width: 560px) {
@@ -2325,7 +2432,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     .mnav-destination-menu { top: calc(100% + 6px); left: 0; right: 0; }
                     /* Clear button: same 44 px target, lighter look, so the name keeps the room. */
                     .mnav-destination-clear { background: transparent; color: ${C.muted}; }
-                    .mnav-footer { padding: 10px 12px; gap: 5px; }
+                    .mnav-footer { padding: 12px; gap: 5px; }
                     .mnav-footer .metric-value { font-size: 22px !important; line-height: 1.1 !important; }
                     .mnav-footer .tele { font-size: 12px; }
                     .mnav-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -2342,20 +2449,20 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     .mnav-destination-mark { display: none; }
                 }
                 @media (max-width: 360px) {
-                    .mnav-header { gap: 6px; padding: 6px; }
+                    .mnav-header { gap: 6px; padding: 10px 8px; }
                     .mnav-select { min-height: 52px; padding: 5px 8px; }
                     .mnav-header > .mbtn { padding: 0 10px !important; }
-                    .mnav-footer { padding: 8px 10px; }
+                    .mnav-footer { padding: 10px; }
                     .mnav-footer .metric-value { font-size: 20px !important; }
                     .mnav-actions { gap: 6px; }
                 }
                 /* Short landscape screens: keep the controls compact and make
                    the footer independently scrollable instead of covering the map. */
                 @media (max-height: 520px) {
-                    .mnav-header { display: flex; flex-direction: row; margin-top: max(5px, env(safe-area-inset-top)); padding: 5px; gap: 7px; }
+                    .mnav-header { display: flex; flex-direction: row; margin-top: max(5px, env(safe-area-inset-top)); margin-bottom: 6px; padding: 8px; gap: 7px; }
                     .mnav-select { min-height: 44px; }
                     .mnav-header > .mbtn { width: auto; min-height: 44px; padding-left: 12px !important; padding-right: 12px !important; }
-                    .mnav-footer { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin: 0 8px max(5px, env(safe-area-inset-bottom)); padding: 7px 8px; }
+                    .mnav-footer { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin: 6px 8px max(5px, env(safe-area-inset-bottom)); padding: 9px 10px; }
                     .mnav-footer .metric-value { font-size: 20px !important; }
                     .mnav-mapwrap { min-height: 100px; }
                     .mnav-destination-menu { max-height: 44dvh; }
@@ -2634,7 +2741,10 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     destination field, so it is not repeated over the map. */}
                 {/* Bottom centre, one column so they never overlap: the weather pill, then the
                     route tools. Phones: above the Map / Satellite panel. */}
-                <div className={`mnav-bottom-stack${pickerFloors.length > 0 ? ' above-floors' : ''}`}>
+                {/* Phones, with only "Route in 3D" to offer: one row beside Map / Satellite, the
+                    weather reduced to its coloured icon (tap for the details), so the bottom of the
+                    map is one band of controls instead of three stacked over the route's end. */}
+                <div className={`mnav-bottom-stack${pickerFloors.length > 0 ? ' above-floors' : ''}${destId && route && !noRoute && !stairHint && routeBuildingIds.size > 0 ? ' is-row' : ''}`}>
                     {!isVisitor && weather && weather.status !== 'unavailable' && weather.status !== 'stale' && (
                         <WeatherPill weather={weather} shadeActive={Boolean(routeShade)} headers={authHeaders} onWeather={applyWeather} />
                     )}

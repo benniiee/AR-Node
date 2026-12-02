@@ -63,12 +63,13 @@ const WEATHER_PILL_CSS = `
     .wx-pill {
         display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0;
         min-height: ${TAP.minHeight}; padding: 0 14px 0 16px; border-radius: 999px;
-        border: 1px solid ${C.hairline}; background: ${C.glass}; box-shadow: ${ELEVATION.float};
+        border: 1px solid ${C.hairline}; background-color: ${C.glass}; background-image: var(--liquid-fill);
+        box-shadow: var(--liquid-edge), ${ELEVATION.float};
         -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
         color: ${C.text}; font: inherit; cursor: pointer;
         transition: background-color 160ms ease, transform 160ms ease;
     }
-    .wx-pill:hover { background: ${C.bar}; }
+    .wx-pill:hover { background-color: ${C.bar}; }
     .wx-pill:active { transform: scale(${TAP.activeScale}); }
     .wx-pill:focus-visible { outline: ${TAP.focusOutline}; outline-offset: 2px; }
     .wx-pill-chevron { flex: none; color: ${C.muted}; transition: transform 160ms ease; }

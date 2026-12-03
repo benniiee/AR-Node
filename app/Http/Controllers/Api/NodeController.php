@@ -18,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 class NodeController extends Controller
 {
     /** Admins keep the outdoor network (pathways, bridges); nodes in buildings are the departments'. */
-    private const ADMIN_NODES_ONLY_ON_BRIDGES = 'Admins add and edit nodes only on bridges. Rooms and routes inside a building are managed by its department staff, and outdoor walks are roads and walkways (Add path).';
+    private const ADMIN_NODES_ONLY_ON_BRIDGES = 'Admins add and edit nodes only on bridges and in buildings no department owns. Rooms and routes inside a department building are managed by its staff, and outdoor walks are roads and walkways (Add path).';
 
     /**
      * Relations every node response carries.
@@ -91,12 +91,9 @@ class NodeController extends Controller
         }
 
         if ($user->isAdmin()) {
-            // Admins look after the outdoor network: roads and walkways (pathways) and bridges. Their
-            // only nodes are on bridge decks; rooms and routes in buildings are the departments'.
-            abort_unless(
-                ($validated['building_id'] ?? null) === null && Bridge::covers((float) $validated['latitude'], (float) $validated['longitude']),
-                403, self::ADMIN_NODES_ONLY_ON_BRIDGES,
-            );
+            // Admins look after the outdoor network (roads, walkways, bridge decks) and the buildings no
+            // department owns; rooms and routes in a department's building are that department's.
+            $validated['building_id'] = $this->adminPlacement($validated['building_id'] ?? null, (float) $validated['latitude'], (float) $validated['longitude']);
             $departmentId = null;
         } else {
             abort_unless(
@@ -204,11 +201,11 @@ class NodeController extends Controller
         // department's buildings (admins move nodes anywhere).
         $user = $request->user();
         if ($user->isAdmin()) {
-            // A bridge node stays on a bridge.
-            abort_unless(
-                ($validated['building_id'] ?? null) === null
-                    && Bridge::covers((float) ($validated['latitude'] ?? $node->latitude), (float) ($validated['longitude'] ?? $node->longitude)),
-                403, self::ADMIN_NODES_ONLY_ON_BRIDGES,
+            // A bridge node stays on a bridge, a room in a building nobody owns stays in one.
+            $validated['building_id'] = $this->adminPlacement(
+                array_key_exists('building_id', $validated) ? $validated['building_id'] : $node->building_id,
+                (float) ($validated['latitude'] ?? $node->latitude),
+                (float) ($validated['longitude'] ?? $node->longitude),
             );
         }
         if (! $user->isAdmin() && (isset($validated['latitude']) || isset($validated['longitude']) || array_key_exists('building_id', $validated))) {
@@ -304,6 +301,33 @@ class NodeController extends Controller
      * the department building the point falls inside. Anything else is
      * refused: staff place nodes only inside their own buildings.
      */
+    /**
+     * Where an admin may put a node: the building nobody owns that holds the point (the one asked for
+     * first), else a bridge deck outside every building (building_id null). Anything else is a 403.
+     */
+    private function adminPlacement(?int $buildingId, float $lat, float $lng): ?int
+    {
+        $free = Building::whereNull('department_id')->get();
+        $asked = $buildingId !== null ? $free->firstWhere('id', $buildingId) : null;
+        abort_if($buildingId !== null && ! $asked, 403, self::ADMIN_NODES_ONLY_ON_BRIDGES);
+        $match = $asked && GeoPoints::contains($asked->polygon, $lat, $lng)
+            ? $asked
+            : $free->first(fn (Building $b) => GeoPoints::contains($b->polygon, $lat, $lng));
+        if ($match) {
+            return $match->id;
+        }
+        abort_unless($buildingId === null && Bridge::covers($lat, $lng), 403, self::ADMIN_NODES_ONLY_ON_BRIDGES);
+
+        return null;
+    }
+
+    /** An admin's own node in a building nobody owns (the rooms of offices housed there stay theirs). */
+    public static function adminRuns(Node $node): bool
+    {
+        return $node->building_id !== null && $node->department_id === null
+            && Building::whereKey($node->building_id)->whereNull('department_id')->exists();
+    }
+
     private function staffBuildingFor(User $user, ?int $buildingId, float $lat, float $lng): Building
     {
         $own = Building::staffedBy($user->department_id)->get();
@@ -381,7 +405,7 @@ class NodeController extends Controller
         $user = $request->user();
 
         if ($user->isAdmin()) {
-            abort_unless(Bridge::holds($node), 403, self::ADMIN_NODES_ONLY_ON_BRIDGES);
+            abort_unless(Bridge::holds($node) || self::adminRuns($node), 403, self::ADMIN_NODES_ONLY_ON_BRIDGES);
 
             return;
         }
@@ -403,6 +427,6 @@ class NodeController extends Controller
      */
     private function inOwnBuilding(User $user, Node $node): bool
     {
-        return $node->building_id !== null && (bool) $node->building?->managedBy($user->department_id, $node->department_id);
+        return $node->building_id !== null && (bool) $node->building?->managedBy($user->department_id, $node->department_id, $node->type);
     }
 }

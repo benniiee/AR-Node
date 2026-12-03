@@ -634,13 +634,20 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
                 // Long-handled shovel, tilted down into the pile.
                 part(wristR, new THREE.CylinderGeometry(0.015, 0.015, 1.1, 6), m(0x9a6b3f, 0.85), 0, -0.46, 0.08);
                 part(wristR, new THREE.BoxGeometry(0.22, 0.24, 0.03), m(0x9ca3af, 0.4), 0, -1.0, 0.13);
-            } else if (action === 'lunch') {
-                part(armR, new THREE.CylinderGeometry(0.042, 0.034, 0.11, 10), m(0xf8fafc, 0.4), 0.01, -0.53, 0.06);
-                part(armR, new THREE.CylinderGeometry(0.038, 0.038, 0.015, 10), m(0x3f2312, 0.3), 0.01, -0.478, 0.06);
-                part(armL, new THREE.BoxGeometry(0.13, 0.055, 0.085), m(0xd97706, 0.8), -0.01, -0.53, 0.06);
+            }
+            // Lunch: the coffee cup in the right hand, the bread in the left. Each sits in a holder on the
+            // wrist that the pose turns back level (poseWorker), so the cup stays upright as the arm bends.
+            let cupHold = null;
+            let breadHold = null;
+            if (action === 'lunch') {
+                cupHold = pivot(0, 0, wristR);
+                part(cupHold, new THREE.CylinderGeometry(0.042, 0.034, 0.11, 10), m(0xf8fafc, 0.4), 0, -0.01, 0.05);
+                part(cupHold, new THREE.CylinderGeometry(0.038, 0.038, 0.015, 10), m(0x3f2312, 0.3), 0, 0.043, 0.05);
+                breadHold = pivot(0, 0, wristL);
+                part(breadHold, new THREE.BoxGeometry(0.085, 0.055, 0.13), m(0xd97706, 0.8), 0, -0.01, 0.06);
             }
 
-            body.userData.rig = { torso, legL, legR, shinL, shinR, armL, armR, elbowL, elbowR, wristL, wristR, head };
+            body.userData.rig = { torso, legL, legR, shinL, shinR, armL, armR, elbowL, elbowR, wristL, wristR, head, cupHold, breadHold };
             return body;
         };
 
@@ -1071,14 +1078,18 @@ function poseWorker(w, timeSec) {
         stand();
         const sip = Math.max(0, Math.sin(t * 1.4));
         const bite = Math.max(0, Math.sin(t * 1.4 + Math.PI));
-        armR.rotation.x = -0.55 - sip * 0.95;
-        armR.rotation.z = -0.18;
-        elbowR.rotation.x = -0.9 - sip * 0.9;
-        armL.rotation.x = -0.55 - bite * 0.95;
-        armL.rotation.z = 0.18;
-        elbowL.rotation.x = -0.9 - bite * 0.9;
+        // The upper arm lifts a little and the elbow folds, so the hand comes to the mouth, not the brow.
+        armR.rotation.x = -0.55 - sip * 0.45;
+        armR.rotation.z = -0.18 - sip * 0.25;
+        elbowR.rotation.x = -0.9 - sip * 1.15;
+        armL.rotation.x = -0.55 - bite * 0.45;
+        armL.rotation.z = 0.18 + bite * 0.25;
+        elbowL.rotation.x = -0.9 - bite * 1.15;
         head.rotation.x = (sip + bite) * 0.12;
         head.rotation.y = Math.sin(t * 0.5) * 0.18;
+        // Level in the hand whatever the arm does, the cup tipped to the lips at the top of a sip.
+        if (w.rig.cupHold) w.rig.cupHold.rotation.x = -(armR.rotation.x + elbowR.rotation.x) - sip * 0.6;
+        if (w.rig.breadHold) w.rig.breadHold.rotation.x = -(armL.rotation.x + elbowL.rotation.x);
     }
 }
 

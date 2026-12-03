@@ -564,7 +564,7 @@ class WeatherTest extends TestCase
     public function test_the_rain_model_reads_the_satellite_through_python(): void
     {
         $this->useSatelliteModel();
-        Process::fake(['*satellite.py*' => Process::result(output: json_encode(['ok' => true, 'features' => ['sat_cold_30km' => 0.5]]))]);
+        Process::fake(['*satellite.py*' => Process::result(output: json_encode(['ok' => true, 'features' => ['sat_cold_30km' => 0.5], 'preview' => '20261113_0150']))]);
 
         $state = app(WeatherService::class)->refresh();
 
@@ -573,7 +573,10 @@ class WeatherTest extends TestCase
         $this->assertSame(27, $state['rain_probability']);
         $this->assertTrue($state['model_satellite']);
         $this->assertStringContainsString(WeatherService::SATELLITE_ATTRIBUTION, $state['attribution']);
-        Process::assertRan(fn ($process): bool => $process->command === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80']
+        // The infrared picture it read them from, for the admin's explanation.
+        $this->assertSame('/storage/weather/satellite.png?v=20261113_0150', $state['satellite_preview']['url']);
+        $this->assertSame('2026-11-13T01:50:00+00:00', $state['satellite_preview']['scanned_at']);
+        Process::assertRan(fn ($process): bool => $process->command === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--preview', storage_path('app/public/weather/satellite.png')]
             && str_ends_with(str_replace('\\', '/', (string) $process->path), '/ml'));
     }
 
@@ -585,7 +588,7 @@ class WeatherTest extends TestCase
         $state = app(WeatherService::class)->refresh();
 
         $this->assertSame(27, $state['rain_probability']);
-        Process::assertRan(fn ($process): bool => $process->command === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--motion']);
+        Process::assertRan(fn ($process): bool => array_slice($process->command, 0, -2) === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--motion']);
     }
 
     public function test_a_cloud_phase_model_asks_python_for_the_phase_inputs(): void
@@ -596,7 +599,7 @@ class WeatherTest extends TestCase
         $state = app(WeatherService::class)->refresh();
 
         $this->assertSame(27, $state['rain_probability']);
-        Process::assertRan(fn ($process): bool => $process->command === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--cloud']);
+        Process::assertRan(fn ($process): bool => array_slice($process->command, 0, -2) === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--cloud']);
     }
 
     public function test_python_gets_the_whole_environment_so_it_can_look_up_addresses_from_a_web_request(): void

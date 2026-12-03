@@ -118,6 +118,15 @@ const CSS = `
     .wx-why-value { font-size: ${TYPE.sub}; font-variant-numeric: tabular-nums; color: ${C.muted}; white-space: nowrap; }
     .wx-why-push { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: ${TYPE.desc}; color: ${C.muted}; }
     .wx-why-bar { flex: 0 0 auto; height: 6px; border-radius: 3px; background: ${C.muted}; opacity: 0.7; }
+    .wx-why-scroll { max-height: 232px; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: ${C.hairline} transparent; }
+    .wx-why-scroll::-webkit-scrollbar { width: 6px; }
+    .wx-why-scroll::-webkit-scrollbar-thumb { background: ${C.hairline}; border-radius: 3px; }
+    .wx-sat { margin: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 14px; align-items: center; }
+    .wx-sat img { width: 176px; height: 176px; border-radius: 10px; border: 1px solid ${C.hairline}; image-rendering: pixelated; display: block; }
+    .wx-sat figcaption { font-size: ${TYPE.desc}; line-height: 1.5; color: ${C.muted}; display: flex; flex-direction: column; gap: 8px; }
+    .wx-sat-scale { height: 8px; border-radius: 4px; background: linear-gradient(to right, rgb(24, 26, 32) 0%, rgb(220, 222, 228) 54%, rgb(80, 200, 255) 61%, rgb(40, 90, 230) 74%, rgb(240, 220, 40) 83%, rgb(230, 60, 40) 91%, rgb(255, 255, 255) 100%); }
+    .wx-sat-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    @media (max-width: 520px) { .wx-sat { grid-template-columns: 1fr; } }
     .wx-why-note { padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(250, 204, 21, 0.35); background: rgba(250, 204, 21, 0.06); }
     .wx-page {
         position: absolute; inset: 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -635,7 +644,7 @@ function RainWhy({ live }) {
                 {reasons.length > 0 && (
                     <>
                         <p className="wx-why-muted">What moved the answer most{status === 'carried' ? ' (at its last answer)' : ''}:</p>
-                        <ul>
+                        <ul className={reasons.length > 3 ? 'wx-why-scroll' : undefined} tabIndex={reasons.length > 3 ? 0 : undefined} aria-label="What moved the answer most">
                             {reasons.map((r) => {
                                 const [name, show] = MODEL_INPUTS[r.feature] || [r.feature, (v) => String(v)];
                                 const value = show(r.value);
@@ -652,6 +661,20 @@ function RainWhy({ live }) {
                             })}
                         </ul>
                     </>
+                )}
+                {live.satellite_preview?.url && (
+                    <figure className="wx-sat">
+                        <img src={live.satellite_preview.url} alt="Infrared satellite picture of the clouds within 30 km of campus" loading="lazy" />
+                        <figcaption>
+                            <span>
+                                What the satellite showed: Himawari-9 infrared at {at(live.satellite_preview.scanned_at)}, north up, about 60 km across.
+                                Campus is the dot, the ring is 10 km. Lighter means colder, higher cloud tops; colours mark tops below -32 °C, the storm clouds.
+                            </span>
+                            <span className="wx-sat-scale" aria-hidden="true" />
+                            <span className="wx-sat-ticks" aria-hidden="true"><span>30 °C</span><span>-32 °C</span><span>-85 °C</span></span>
+                            <span>Data: JMA, via NOAA.</span>
+                        </figcaption>
+                    </figure>
                 )}
                 {!live.raining_now && live.raining_now_overruled && (
                     <p className="wx-why-note">

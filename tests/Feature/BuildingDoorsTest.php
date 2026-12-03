@@ -107,13 +107,15 @@ class BuildingDoorsTest extends TestCase
             ->assertInvalid('doors');
     }
 
-    public function test_admins_never_set_doors_even_without_a_department(): void
+    public function test_admins_set_the_doors_of_a_building_no_department_owns(): void
     {
         $building = $this->building();
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
 
-        $this->putJson("/api/buildings/{$building->id}", ['doors' => [$this->at(0, 20)]])->assertForbidden();
-        $this->assertEmpty($building->fresh()->doors);
+        $this->putJson("/api/buildings/{$building->id}", ['doors' => [$this->at(0, 20)]])->assertOk()->assertJsonCount(1, 'doors');
+        // Not while handing it to a department in the same save: then they are that department's.
+        $this->putJson("/api/buildings/{$building->id}", ['doors' => [], 'department_id' => Department::factory()->create()->id])->assertForbidden();
+        $this->assertCount(1, $building->fresh()->doors);
     }
 
     public function test_doors_of_a_department_building_are_managed_by_its_staff_not_admins(): void

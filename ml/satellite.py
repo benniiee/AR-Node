@@ -38,6 +38,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -508,6 +509,63 @@ def live(t_local: datetime, wind_dir: float | None, with_motion: bool = False) -
     return {"ok": True, "features": feats, "scans": [found, *sorted(scans.keys() - {found}, reverse=True)],
             "attribution": ATTRIBUTION}
 
+# Infrared enhancement for the preview (C, rgb): warm low clouds and ground dark, colder tops lighter, and
+# the storm range below about -32 C in colour. AdminWeather.jsx draws the same stops as its legend.
+PREVIEW_STOPS = [(30, (24, 26, 32)), (-32, (220, 222, 228)), (-40, (80, 200, 255)), (-55, (40, 90, 230)),
+                 (-65, (240, 220, 40)), (-75, (230, 60, 40)), (-85, (255, 255, 255))]
+PREVIEW_SCALE = 8
+
+
+def _preview_rgb(t: float | None) -> tuple[int, int, int]:
+    if t is None:
+        return (0, 0, 0)
+    if t >= PREVIEW_STOPS[0][0]:
+        return PREVIEW_STOPS[0][1]
+    for (t0, c0), (t1, c1) in zip(PREVIEW_STOPS, PREVIEW_STOPS[1:]):
+        if t >= t1:
+            f = (t0 - t) / (t0 - t1)
+            return tuple(round(a + (b - a) * f) for a, b in zip(c0, c1))
+    return PREVIEW_STOPS[-1][1]
+
+
+def write_preview(stamp: str, path: Path) -> None:
+    """A PNG of the band-13 box around campus for that scan: north up, campus at the centre, the ring is
+    NEAR_KM. Skipped when the file already shows that scan (its stamp is kept next to it)."""
+    tag = path.with_suffix(".stamp")
+    if path.exists() and tag.exists() and tag.read_text().strip() == stamp:
+        return
+    g, box, _ = scan_box(stamp, BAND)
+    if g["north_sign"] == 1:
+        box = box[::-1]  # north must be at the top
+    n, k = len(box), PREVIEW_SCALE
+    size = n * k
+    px = [[_preview_rgb(box[y // k][x // k]) for x in range(size)] for y in range(size)]
+    mid = size / 2
+    rx, ry = NEAR_KM / g["kx"] * k, NEAR_KM / g["ky"] * k
+    for i in range(720):
+        a = math.radians(i / 2)
+        for w, colour in ((1.6, (0, 0, 0)), (0.6, (255, 80, 200))):
+            for d in (-w, 0, w):
+                x, y = int(mid + (rx + d) * math.cos(a)), int(mid + (ry + d) * math.sin(a))
+                if 0 <= x < size and 0 <= y < size:
+                    px[y][x] = colour
+    for dy in range(-3, 4):
+        for dx in range(-3, 4):
+            if dx * dx + dy * dy <= 9:
+                px[int(mid) + dy][int(mid) + dx] = (0, 0, 0) if dx * dx + dy * dy > 4 else (255, 80, 200)
+    raw = b"".join(b"\x00" + bytes(c for p in row for c in p) for row in px)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) \
+        + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(png)
+    tmp.replace(path)
+    tag.write_text(stamp)
+
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -517,6 +575,7 @@ def main() -> None:
     now.add_argument("--wind-dir", type=float, default=None, help="10 m wind direction at that step (degrees)")
     now.add_argument("--motion", action="store_true", help="also the cloud-motion inputs (two more downloads)")
     now.add_argument("--cloud", action="store_true", help="also the cloud-phase inputs (cloud_phase.py, needs h5py)")
+    now.add_argument("--preview", help="also write a PNG of the newest band-13 scan around campus to this path")
     mo = sub.add_parser("motion", help="cloud motion of one scan against the scan 10 minutes earlier, as JSON")
     mo.add_argument("stamp", help="scan start in UTC, YYYYMMDD_HHMM")
     one = sub.add_parser("scan", help="statistics of one scan, as JSON")
@@ -539,6 +598,12 @@ def main() -> None:
                 import cloud_phase  # needs h5py; only a model with cloud-phase inputs asks for it
                 # No scan online in the last MAX_AGE_MIN minutes comes back as sat_phase_missing = 1, as in training.
                 out = {**out, "features": {**out["features"], **cloud_phase.live(t)}}
+            if a.preview and out.get("ok"):
+                try:
+                    write_preview(out["scans"][0], Path(a.preview))
+                    out["preview"] = out["scans"][0]
+                except Exception:  # a picture only: the inputs still count without it
+                    pass
     except Exception as exc:  # network, parsing: report it, never a traceback (the app reads stdout)
         out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     sys.stdout.write(json.dumps(out) + "\n")

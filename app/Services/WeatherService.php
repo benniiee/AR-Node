@@ -7,6 +7,7 @@ use App\Models\WeatherEnsemble;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -49,6 +50,9 @@ class WeatherService
      * @var array{provider_probability?: int|null, alert_threshold?: float|null, provider_heat?: list<array<string, mixed>>, metars?: list<array{time: string, raw: string}>|null}
      */
     private array $history = [];
+
+    /** The scan shown in the satellite picture this refresh wrote (UTC, YYYYMMDD_HHMM), or null. */
+    private ?string $satellitePreview = null;
 
     /**
      * The current campus weather state.
@@ -527,6 +531,11 @@ class WeatherService
                 'rain_probability_hour' => (int) round($pHour * 100),
                 'rain_hour_alert' => (int) round($scoredHour->alertThreshold() * 100),
             ],
+            // The infrared picture the satellite inputs were read from, for the admin's explanation.
+            $usedSatellite && $this->satellitePreview !== null ? ['satellite_preview' => [
+                'url' => '/storage/weather/satellite.png?v='.$this->satellitePreview,
+                'scanned_at' => Carbon::createFromFormat('Ymd_Hi', $this->satellitePreview, 'UTC')->toIso8601String(),
+            ]] : [],
             // NOAA and JMA ask for attribution of Himawari data (registry.opendata.aws/noaa-himawari).
             $usedSatellite ? ['attribution' => ($state['attribution'] ?? self::ATTRIBUTION).'; '.self::SATELLITE_ATTRIBUTION] : [],
         );
@@ -576,6 +585,7 @@ class WeatherService
         if ($arguments['cloud'] ?? false) {
             $command[] = '--cloud';
         }
+        $command = [...$command, '--preview', storage_path('app/public/weather/satellite.png')];
 
         try {
             $result = Process::path(base_path('ml'))
@@ -599,6 +609,8 @@ class WeatherService
 
             return null;
         }
+
+        $this->satellitePreview = preg_match('/^\d{8}_\d{4}$/', (string) ($answer['preview'] ?? '')) === 1 ? $answer['preview'] : null;
 
         return array_map('floatval', array_filter($answer['features'], 'is_numeric'));
     }

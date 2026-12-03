@@ -130,8 +130,8 @@ class Building extends Model
     }
 
     /**
-     * Colleges or offices sharing this building with its owner (department_id), such as two colleges
-     * in one building: their staff place and run their own rooms in it, nothing else of it.
+     * Colleges or offices sharing this building with its owner (department_id). A college sharing it
+     * co-owns it (two colleges in one building, see runBy); an office housed in it runs only its own rooms.
      *
      * @return BelongsToMany<Department, $this>
      */
@@ -153,21 +153,33 @@ class Building extends Model
     }
 
     /**
-     * May staff of `$departmentId` manage a node filed under `$nodeDepartmentId` in this building? The
-     * owner's staff manage everything in it except the rooms of a department it is shared with; a sharing
-     * department's staff manage only their own.
+     * Does `$departmentId` run the building itself (edit it, its doors, hours and look, close it)? Its
+     * owner, and every college sharing it: two colleges in one building are equals. An office housed in
+     * it does not.
      */
-    public function managedBy(?int $departmentId, ?int $nodeDepartmentId): bool
+    public function runBy(?int $departmentId): bool
+    {
+        return $departmentId !== null && ($this->department_id === $departmentId
+            || $this->sharedDepartments->contains(fn (Department $d): bool => $d->id === $departmentId && $d->kind === 'college'));
+    }
+
+    /**
+     * May staff of `$departmentId` manage a node (`$nodeType`) filed under `$nodeDepartmentId` in this
+     * building? Those who run it share its corridors (route nodes) and manage every room except those of
+     * the other departments in it; anyone else sharing it manages only its own.
+     */
+    public function managedBy(?int $departmentId, ?int $nodeDepartmentId, string $nodeType = 'location'): bool
     {
         if ($departmentId === null) {
             return false;
         }
-        $sharing = $this->sharedDepartments->modelKeys();
-        if ($this->department_id === $departmentId) {
-            return $nodeDepartmentId === null || $nodeDepartmentId === $departmentId || ! in_array($nodeDepartmentId, $sharing, true);
+        $inside = [...$this->sharedDepartments->modelKeys(), $this->department_id];
+        if ($this->runBy($departmentId)) {
+            return $nodeType === 'route' || $nodeDepartmentId === null || $nodeDepartmentId === $departmentId
+                || ! in_array($nodeDepartmentId, $inside, true);
         }
 
-        return $nodeDepartmentId === $departmentId && in_array($departmentId, $sharing, true);
+        return $nodeDepartmentId === $departmentId && in_array($departmentId, $inside, true);
     }
 
     public function creator(): BelongsTo

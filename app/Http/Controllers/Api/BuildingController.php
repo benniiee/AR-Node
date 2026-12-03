@@ -27,7 +27,7 @@ class BuildingController extends Controller
     public function index(): JsonResponse
     {
         return response()->json(
-            Building::with(['department:id,name,color', 'sharedDepartments:id,name,color'])->withCount('nodes')->orderBy('name')->get()
+            Building::with(['department:id,name,color', 'sharedDepartments:id,name,color,kind'])->withCount('nodes')->orderBy('name')->get()
         );
     }
 
@@ -78,6 +78,11 @@ class BuildingController extends Controller
     public function update(Request $request, Building $building): JsonResponse
     {
         $user = $request->user();
+        // An office (or college) housed in someone else's building, or in one nobody owns, saves only its doors.
+        if (! $this->canEdit($user, $building) && $user->department_id !== null && ! $user->isOfficeStaff()
+            && Building::staffedBy($user->department_id)->whereKey($building->id)->exists()) {
+            return $this->updateHousedDoors($request, $building);
+        }
         abort_unless($this->canEdit($user, $building), 403, 'You can only edit buildings of your own department.');
 
         if (! $user->isAdmin() && $request->has('department_id')
@@ -107,7 +112,9 @@ class BuildingController extends Controller
         if ($user->isAdmin() && $request->has('appearance') && $building->department_id !== null) {
             abort(403, 'How a building looks is decided by the department or office that runs it.');
         }
-        if ($user->isAdmin() && $request->has('doors')) {
+        // Doors, like the rooms: the owning department's; an admin's only for a building nobody owns (a court with
+        // a few offices in it) and not while handing it to a department in the same save.
+        if ($user->isAdmin() && $request->has('doors') && ($building->department_id !== null || $request->filled('department_id'))) {
             abort(403, 'Doors are managed by the staff of the department that owns this building.');
         }
         // Opening hours: the owning department's staff set them; an admin only for a building with none.
@@ -209,12 +216,12 @@ class BuildingController extends Controller
     }
 
     /**
-     * Admins edit every building; staff edit their own department's buildings.
+     * Admins edit every building; staff edit the buildings their department runs (owns, or co-owns as a
+     * college sharing it).
      */
     private function canEdit(User $user, Building $building): bool
     {
-        return $user->isAdmin()
-            || ($user->department_id !== null && $building->department_id === $user->department_id);
+        return $user->isAdmin() || $building->runBy($user->department_id);
     }
 
     /**
@@ -239,6 +246,40 @@ class BuildingController extends Controller
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Doors saved by a college or office housed in the building (Building::sharedDepartments): it adds, moves
+     * and removes only its own offices' outside doors (each opening into one of its rooms). The building's
+     * own entrances are its owner's, or, in an office building nobody owns, any housed office's.
+     */
+    private function updateHousedDoors(Request $request, Building $building): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(array_keys($request->all()) === ['doors'], 403, 'You can only change the doors of your own offices in this building.');
+        $validated = $request->validate(Arr::only($this->rules(false), ['doors', 'doors.*.lat', 'doors.*.lng', 'doors.*.width_m', 'doors.*.node_id']));
+        $doors = $validated['doors'] ? BuildingDoors::normalize($validated['doors']) : [];
+        $this->assertOfficeDoors($doors, $building);
+
+        $key = fn (array $d): string => json_encode([$d['lat'], $d['lng'], $d['width_m'] ?? null, $d['node_id'] ?? null]);
+        $before = array_map($key, BuildingDoors::normalize($building->doors ?? []));
+        $after = array_map($key, $doors);
+        $changed = [...array_diff($before, $after), ...array_diff($after, $before)];
+        $rooms = $building->nodes()->whereIn('id', array_filter(array_map(fn (string $k): ?int => json_decode($k)[3], $changed)))->get()->keyBy('id');
+        foreach ($changed as $door) {
+            $nodeId = json_decode($door)[3];
+            $mine = $nodeId === null
+                ? $building->department_id === null
+                : $building->managedBy($user->department_id, $rooms->get($nodeId)?->department_id);
+            abort_unless($mine, 403, $nodeId === null
+                ? 'The entrances of this building are managed by the department that owns it.'
+                : 'You can only change the doors of your own offices.');
+        }
+
+        $building->doors = $doors ?: null;
+        $building->save();
+
+        return response()->json($this->present($building) + ['nodes_moved' => 0, 'nodes_transferred' => 0]);
+    }
+
     /**
      * A door marked as an office's own must open into a room of this building (a new building has none yet).
      *
@@ -377,6 +418,6 @@ class BuildingController extends Controller
      */
     private function present(Building $building): array
     {
-        return $building->load(['department:id,name,color', 'sharedDepartments:id,name,color'])->loadCount('nodes')->toArray();
+        return $building->load(['department:id,name,color', 'sharedDepartments:id,name,color,kind'])->loadCount('nodes')->toArray();
     }
 }

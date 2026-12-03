@@ -196,6 +196,8 @@ export default defineConfig(({ mode, command }) => {
             // The sign-in page's promo video and its poster (public/media).
             '/media': { target: 'http://localhost:8005', changeOrigin: true },
             '/map-manifest.json': { target: 'http://localhost:8005', changeOrigin: true },
+            // Files the app writes to storage/app/public (the satellite picture, the map and weather snapshots).
+            '/storage': { target: 'http://localhost:8005', changeOrigin: true },
         },
     },
     };

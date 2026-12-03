@@ -46,6 +46,13 @@ class DemoStaffSeeder extends Seeder
         ['email' => 'cashier@campus.test', 'name' => 'Cashier Staff', 'department' => 'Cashier', 'kind' => 'office', 'color' => '#9333ea', 'buildings' => ['Cashier']],
         ['email' => 'misto@campus.test', 'name' => 'Misto Staff', 'department' => 'Misto', 'kind' => 'office', 'color' => '#b45309', 'buildings' => ['Misto']],
         ['email' => 'upress@campus.test', 'name' => 'UPress Staff', 'department' => 'UPress', 'kind' => 'office', 'color' => '#475569', 'buildings' => ['UPress']],
+        // Offices in an office building nobody owns (the Pickleball Court): each runs its own room there,
+        // behind a door of its own in the outside wall.
+        ['email' => 'scholarship@campus.test', 'name' => 'Scholarship Office Staff', 'department' => 'Scholarship Office', 'kind' => 'office', 'color' => '#0d9488', 'buildings' => [], 'shares' => ['Pickleball Court']],
+        ['email' => 'nstp@campus.test', 'name' => 'NSTP Staff', 'department' => 'NSTP', 'kind' => 'office', 'color' => '#4f46e5', 'buildings' => [], 'shares' => ['Pickleball Court']],
+        // Office staff (not heads) running the two offices in the Pickleball Court: their hours and closures.
+        ['email' => 'scholarship.office@campus.test', 'name' => 'Scholarship Office Coordinator', 'department' => 'Scholarship Office', 'kind' => 'office', 'color' => '#0d9488', 'buildings' => [], 'places' => ['Scholarship Office'], 'head' => false],
+        ['email' => 'nstp.office@campus.test', 'name' => 'NSTP Coordinator', 'department' => 'NSTP', 'kind' => 'office', 'color' => '#4f46e5', 'buildings' => [], 'places' => ['National Service Training Program'], 'head' => false],
         // The Registrar's office: its building is handed over once one is labelled "Registrar" on the map.
         ['email' => 'registrar@campus.test', 'name' => 'Registrar Staff', 'department' => 'Registrar', 'kind' => 'office', 'color' => '#be123c', 'buildings' => ['Registrar']],
     ];
@@ -82,7 +89,7 @@ class DemoStaffSeeder extends Seeder
             }
 
             // Buildings it shares with their owner: its staff place and run their own rooms there.
-            foreach (Building::whereIn('name', $staff['shares'] ?? [])->where('department_id', '!=', $department->id)->get() as $building) {
+            foreach (Building::whereIn('name', $staff['shares'] ?? [])->where(fn ($q) => $q->whereNull('department_id')->orWhere('department_id', '!=', $department->id))->get() as $building) {
                 $building->sharedDepartments()->syncWithoutDetaching([$department->id]);
             }
 

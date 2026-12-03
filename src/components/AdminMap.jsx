@@ -477,26 +477,36 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     const myId = currentUser?.id;
     const myDeptId = currentUser?.department?.id ?? null;
     const sharedDeptIds = (b) => (b?.shared_departments || []).map((d) => d.id);
+    // Runs the building itself: its owner, or a college sharing it (co-owners, like CSWCD & CAIS; Building::runBy).
+    const runsBuilding = (b, dept) => dept != null && ((b?.department?.id ?? b?.department_id) === dept
+        || (b?.shared_departments || []).some((d) => d.id === dept && d.kind === 'college'));
+    // A building no department owns (a court with a few offices): an admin runs its rooms, routes and doors.
+    const unowned = (b) => Boolean(b) && (b.department?.id ?? b.department_id ?? null) == null;
     const canEditNode = (node) => {
-        // Admins: only nodes on bridges (decks and stair feet); rooms and routes in buildings are the departments'.
-        if (isAdmin) return node?.building_id == null && bridges.some((br) => pointInPolygon(+node.latitude, +node.longitude, br.polygon || []));
+        // Admins: nodes on bridges (decks and stair feet), and their own in a building no department owns; rooms
+        // and routes in a department's building are the department's (NodeController::adminRuns).
+        if (isAdmin) {
+            if (node?.building_id == null) return bridges.some((br) => pointInPolygon(+node.latitude, +node.longitude, br.polygon || []));
+            return unowned(buildings.find((x) => x.id === node.building_id)) && (node.department?.id ?? node.department_id ?? null) == null;
+        }
         if (isOfficeStaff) return node?.manager_id != null && node.manager_id === myId;
-        // Outside buildings: not staff. Inside: the building's department, except the rooms of a college it
-        // is shared with, which are that college's alone (Building::managedBy on the server).
+        // Outside buildings: not staff. Inside: those who run the building (its owner and the colleges sharing
+        // it) share its corridors and every room but the other departments' there; an office housed in it,
+        // only its own rooms (Building::managedBy on the server).
         if (node?.building_id == null || myDeptId === null) return false;
         const b = buildings.find((x) => x.id === node.building_id);
         if (!b) return false;
-        const sharing = sharedDeptIds(b);
+        const inside = [...sharedDeptIds(b), b.department?.id ?? b.department_id];
         const nodeDept = node.department?.id ?? node.department_id ?? null;
-        if ((b.department?.id ?? b.department_id) === myDeptId) return nodeDept == null || nodeDept === myDeptId || !sharing.includes(nodeDept);
-        return sharing.includes(myDeptId) && nodeDept === myDeptId;
+        if (runsBuilding(b, myDeptId)) return node.type === 'route' || nodeDept == null || nodeDept === myDeptId || !inside.includes(nodeDept);
+        return inside.includes(myDeptId) && nodeDept === myDeptId;
     };
     const canEditWall = (group) => isAdmin || (group?.created_by != null && group.created_by === myId);
     // Buildings: admins edit every one; department staff edit (move, reshape,
     // rename) the buildings filed under their own department. Adding and
     // removing buildings stays admin-only (BuildingController).
     const myDept = currentUser?.department?.id ?? null;
-    const canEditBuilding = (b) => isAdmin || (!isOfficeStaff && myDept !== null && (b?.department?.id ?? b?.department_id) === myDept);
+    const canEditBuilding = (b) => isAdmin || (!isOfficeStaff && runsBuilding(b, myDept));
     // A building shared with this account's college (two colleges in one): it places and runs its own rooms there.
     const sharesBuilding = (b) => !isAdmin && !isOfficeStaff && myDept !== null && sharedDeptIds(b).includes(myDept);
     // "Close now": the building head's (or an admin's) closure of the whole building, until reopened. It
@@ -1359,6 +1369,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         { label: 'Move / reshape', call: ['__moveBuilding', b.id] },
                     ] : []),
                     ...(canStudio(b) ? [{ label: 'Building Studio', call: ['__openStudio', b.id], wide: true }] : []),
+                    // A college or office housed here (an office building): its own offices' outside doors.
+                    ...(sharesBuilding(b) && !canEditBuilding(b) ? [{ label: 'Our office doors', call: ['__officeDoors', b.id], wide: true }] : []),
                     // Office staff: straight to each office they run in this building (its hours and closures).
                     ...(isOfficeStaff ? nodes.filter((n) => n.building_id === b.id && n.manager_id === myId)
                         .map((n) => ({ label: `Manage ${n.name || 'my office'}`, call: ['__editNode', n.id], wide: true })) : []),
@@ -1795,7 +1807,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         window.__editNode = (id) => {
             const node = nodes.find(n => n.id === id);
             if (!node) return;
-            if (!canEditNode(node)) { onError(isAdmin ? "Admins edit nodes only on bridges. A building's rooms and routes are managed by its department staff." : node.building_id == null ? 'Only admins edit nodes on bridges.' : "You can edit nodes only inside your department's buildings."); return; }
+            if (!canEditNode(node)) { onError(isAdmin ? "Admins edit nodes only on bridges and in buildings no department owns. A department building's rooms and routes are its staff's, and an office's rooms are that office's." : node.building_id == null ? 'Only admins edit nodes on bridges.' : "You can edit nodes only inside your department's buildings."); return; }
             // Exclusive modes: opening Edit closes any in-progress Add Node
             // (pending marker, placement clicks and all) or wall edit.
             cancelWallEdit();
@@ -1905,6 +1917,11 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             if (!b) return;
             if (!canEditBuilding(b)) { onError('You can only edit buildings of your own department.'); return; }
             startCampus('building', b);
+        };
+        window.__officeDoors = (id) => {
+            const b = buildings.find((x) => x.id === id);
+            if (!b || !sharesBuilding(b)) return;
+            startCampus('building', b, null, true);
         };
         window.__openStudio = (id) => {
             const b = buildings.find((x) => x.id === id);
@@ -2035,6 +2052,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
             delete window.__editBuilding;
             delete window.__moveBuilding;
             delete window.__openStudio;
+            delete window.__officeDoors;
             delete window.__movePathway;
             delete window.__closeBuildingNow;
             delete window.__reopenBuilding;
@@ -2469,7 +2487,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
 
     // Campus tool: label a building / add a pathway, or edit an existing one.
     // Like every tool it first releases the others.
-    const startCampus = (mode, record = null, startStep = null) => {
+    const startCampus = (mode, record = null, startStep = null, doorsOnly = false) => {
         cancelWallEdit();
         setManageBuildingId(null);
         setPendingNode(null);
@@ -2479,7 +2497,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         setCampusOpen(false);
         mapInstance.current?.closePopup();
         setManageBridgeId(null);
-        setCampusEdit({ mode, record, startStep, key: Date.now() });
+        setCampusEdit({ mode, record, startStep, doorsOnly, key: Date.now() });
         setTool(mode === 'building' ? TOOL_BUILDING : mode === 'bridge' ? TOOL_BRIDGE : TOOL_PATHWAY);
     };
     const endCampus = () => {
@@ -3429,7 +3447,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         onClose={endCampus}
                         onSaved={(message) => { endCampus(); loadData(); showToast(message); }}
                         // Edit is where a building's nodes are managed.
-                        onManageNodes={campusEdit.mode === 'bridge' ? openManageBridge : (isAdmin ? null : openManageNodes)}
+                        onManageNodes={campusEdit.mode === 'bridge' ? openManageBridge : (isAdmin && !unowned(campusEdit.record) ? null : openManageNodes)}
                         onConnectBridge={startBridgeConnect}
                         canChangeDepartment={isAdmin}
                         // The building head's "Close now" (and Reopen), separate from the hours.
@@ -3440,6 +3458,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         borders={borders}
                         links={links}
                         startStep={campusEdit.startStep}
+                        doorsOnly={Boolean(campusEdit.doorsOnly)}
+                        myDept={myDept}
                         theme={mapTheme}
                     />
                 )}
@@ -3508,13 +3528,13 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         <BuildingStudio
                             building={buildings.find((b) => b.id === studioId)}
                             buildings={buildings} pathways={pathways} bridges={bridges} objects={campusObjects} borders={walls}
-                            nodes={nodes} links={links} canManageDoors={!isAdmin}
+                            nodes={nodes} links={links} canManageDoors={!isAdmin || unowned(buildings.find((b) => b.id === studioId))}
                             onClose={() => setStudioId(null)}
                             onSave={async (appearance, nextDoors) => {
                                 const b = buildings.find((x) => x.id === studioId);
                                 try {
                                     const payload = { appearance };
-                                    if (!isAdmin && Array.isArray(nextDoors)) {
+                                    if ((!isAdmin || unowned(b)) && Array.isArray(nextDoors)) {
                                         payload.doors = nextDoors;
                                     }
                                     await api.updateBuilding(studioId, payload);
@@ -3536,8 +3556,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         floor={Math.min(manageFloor, Math.max(1, manageBuilding.floors || 1) - 1)}
                         setFloor={setManageFloor}
                         canEditNode={canEditNode}
-                        // Admins add outdoor nodes; rooms come from the department staff.
-                        canAdd={!isAdmin && (canEditBuilding(manageBuilding) || sharesBuilding(manageBuilding))}
+                        // Rooms come from the department staff; an admin adds them only where no department owns the building.
+                        canAdd={isAdmin ? unowned(manageBuilding) : canEditBuilding(manageBuilding) || sharesBuilding(manageBuilding)}
                         onAdd={(floor) => addNodeInBuilding(manageBuilding, floor)}
                         onEdit={(n) => window.__editNode?.(n.id)}
                         onRemove={(n) => window.__deleteNode?.(n.id)}

@@ -170,9 +170,10 @@ class NodeLinkController extends Controller
 
         if ($user->isAdmin()) {
             // Admins wire staircases only on bridges (deck down to the ground); stairs in buildings are the departments'.
+            // ...and in a building nobody owns, between its own nodes.
             abort_unless(
-                Bridge::holds($a) || Bridge::holds($b), 403,
-                'Admins add staircases only on bridges. Stairs in a building are managed by its department staff.'
+                Bridge::holds($a) || Bridge::holds($b) || (NodeController::adminRuns($a) && NodeController::adminRuns($b)), 403,
+                'Admins add staircases only on bridges and in buildings no department owns. Stairs in a department building are managed by its staff.'
             );
 
             return;
@@ -183,7 +184,7 @@ class NodeLinkController extends Controller
         // stair up to a second-floor entrance. At least one end is theirs.
         // "Theirs": one they manage (Building::managedBy, same rule as NodeController). The other end may also be
         // any node of a building they work in: a college sharing a building connects its rooms to the corridors.
-        $mine = fn (Node $node): bool => (bool) $node->building?->managedBy($user->department_id, $node->department_id);
+        $mine = fn (Node $node): bool => (bool) $node->building?->managedBy($user->department_id, $node->department_id, $node->type);
         $reachable = fn (Node $node): bool => $node->building_id === null
             || Building::staffedBy($user->department_id)->whereKey($node->building_id)->exists();
 

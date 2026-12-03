@@ -11,8 +11,8 @@ use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * Two colleges in one building: the owner's dean runs the building and its corridors, the sharing
- * college's dean only its own rooms in it, and neither touches the other's rooms.
+ * Two colleges in one building co-own it: either dean edits the building and its corridors, each runs
+ * only its own college's rooms. An office housed in someone else's building runs only its own rooms.
  */
 class SharedBuildingTest extends TestCase
 {
@@ -73,8 +73,8 @@ class SharedBuildingTest extends TestCase
         Sanctum::actingAs($this->dean($this->guest));
         $this->putJson("/api/nodes/{$guestRoom->id}", ['name' => 'CSWCD Faculty'])->assertOk();
         $this->putJson("/api/nodes/{$ownerRoom->id}", ['name' => 'Taken'])->assertForbidden();
-        $this->deleteJson("/api/nodes/{$corridor->id}")->assertForbidden();
-        // ...but sees the whole building, corridors included, to join its rooms to them.
+        // The corridors are both colleges'.
+        $this->putJson("/api/nodes/{$corridor->id}", ['elevation' => 1])->assertOk();
         $this->getJson('/api/nodes')->assertOk()->assertJsonCount(3);
 
         Sanctum::actingAs($this->dean($this->owner));
@@ -82,11 +82,15 @@ class SharedBuildingTest extends TestCase
         $this->putJson("/api/nodes/{$guestRoom->id}", ['name' => 'Taken'])->assertForbidden();
     }
 
-    public function test_the_sharing_dean_cannot_edit_the_building_itself(): void
+    public function test_both_colleges_edit_the_building_but_a_housed_office_does_not(): void
     {
         Sanctum::actingAs($this->dean($this->guest));
+        $this->putJson("/api/buildings/{$this->building->id}", ['name' => 'Renamed', 'doors' => []])->assertOk();
 
-        $this->putJson("/api/buildings/{$this->building->id}", ['name' => 'Renamed'])->assertForbidden();
+        $office = Department::factory()->office()->create();
+        $this->building->sharedDepartments()->attach($office);
+        Sanctum::actingAs($this->dean($office));
+        $this->putJson("/api/buildings/{$this->building->id}", ['name' => 'Taken'])->assertForbidden();
     }
 
     public function test_the_sharing_dean_can_run_stairs_from_their_room_to_the_corridor(): void
@@ -110,6 +114,42 @@ class SharedBuildingTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'shared_departments')
             ->assertJsonPath('shared_departments.0.id', $other->id);
+    }
+
+    public function test_a_housed_office_sets_only_its_own_offices_outside_doors(): void
+    {
+        $this->guest = Department::factory()->office()->create();
+        $this->building->sharedDepartments()->attach($this->guest);
+        $p = $this->building->polygon;
+        $wall = fn (float $t): array => ['lat' => $p[0]['lat'] + ($p[1]['lat'] - $p[0]['lat']) * $t, 'lng' => $p[0]['lng'] + ($p[1]['lng'] - $p[0]['lng']) * $t];
+        $entrance = $wall(0.2);
+        $this->building->update(['doors' => [$entrance]]);
+        $guestRoom = $this->node($this->guest);
+        $ownerRoom = $this->node($this->owner);
+
+        Sanctum::actingAs($this->dean($this->guest));
+        $this->putJson("/api/buildings/{$this->building->id}", ['doors' => [$entrance, $wall(0.6) + ['node_id' => $guestRoom->id]]])
+            ->assertOk()
+            ->assertJsonCount(2, 'doors');
+        // Not the building's entrance, another college's office, or anything but the doors.
+        $this->putJson("/api/buildings/{$this->building->id}", ['doors' => [$wall(0.6) + ['node_id' => $guestRoom->id]]])->assertForbidden();
+        $this->putJson("/api/buildings/{$this->building->id}", ['doors' => [$entrance, $wall(0.6) + ['node_id' => $guestRoom->id], $wall(0.8) + ['node_id' => $ownerRoom->id]]])->assertForbidden();
+        $this->putJson("/api/buildings/{$this->building->id}", ['name' => 'Renamed', 'doors' => [$entrance]])->assertForbidden();
+        $this->assertCount(2, $this->building->fresh()->doors);
+    }
+
+    public function test_offices_in_a_building_nobody_owns_run_their_rooms_and_its_entrances(): void
+    {
+        $admin = Building::factory()->create(['department_id' => null, 'category' => 'office']);
+        $admin->sharedDepartments()->attach($this->guest);
+        $p = $admin->polygon;
+
+        Sanctum::actingAs($this->dean($this->guest));
+        $this->putJson("/api/buildings/{$admin->id}", ['doors' => [['lat' => $p[0]['lat'], 'lng' => ($p[0]['lng'] + $p[1]['lng']) / 2]]])->assertOk();
+        $this->postJson('/api/nodes', [
+            'name' => 'Scholarship Office', 'type' => 'location', 'path_type' => 'inside',
+            'latitude' => ($p[0]['lat'] + $p[2]['lat']) / 2, 'longitude' => ($p[0]['lng'] + $p[2]['lng']) / 2,
+        ])->assertCreated()->assertJsonPath('building_id', $admin->id);
     }
 
     public function test_handing_the_building_over_leaves_the_sharing_college_its_rooms(): void

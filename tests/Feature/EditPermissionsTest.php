@@ -188,6 +188,31 @@ class EditPermissionsTest extends TestCase
             ->assertCreated()->assertJsonPath('building_id', null);
     }
 
+    public function test_admins_run_the_rooms_of_a_building_no_department_owns(): void
+    {
+        $court = $this->departmentBuilding();
+        $court->update(['department_id' => null, 'floors' => 2]);
+        $office = $this->nodeBy($this->faculty());
+        $office->update(['building_id' => $court->id]);
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+
+        $room = $this->postJson('/api/nodes', ['type' => 'location', 'name' => 'President', 'path_type' => 'inside', 'latitude' => 6.9131, 'longitude' => 122.0611])
+            ->assertCreated()
+            ->assertJsonPath('building_id', $court->id)
+            ->assertJsonPath('department_id', null)
+            ->json('id');
+        $hall = $this->postJson('/api/nodes', ['type' => 'route', 'path_type' => 'inside', 'floor_level' => 1, 'latitude' => 6.9133, 'longitude' => 122.0613])->json('id');
+        $this->putJson("/api/nodes/{$room}", ['name' => 'Office of the President'])->assertOk();
+        $this->postJson('/api/node-links', ['node_a_id' => $room, 'node_b_id' => $hall])->assertCreated();
+        // Not out of it, and not the rooms an office housed there runs.
+        $this->putJson("/api/nodes/{$room}", ['latitude' => 6.9150, 'longitude' => 122.0630])->assertForbidden();
+        $this->putJson("/api/nodes/{$office->id}", ['name' => 'Taken'])->assertForbidden();
+
+        // Once a department owns it, it is theirs.
+        $court->update(['department_id' => $this->department->id]);
+        $this->putJson("/api/nodes/{$room}", ['name' => 'Again'])->assertForbidden();
+    }
+
     public function test_faculty_wall_is_stamped_with_its_creator(): void
     {
         $me = $this->faculty();

@@ -68,6 +68,19 @@ class DemoStaffSeederTest extends TestCase
         $this->assertTrue(User::where('email', 'cswcd@campus.test')->firstOrFail()->is_head);
     }
 
+    public function test_the_offices_in_the_pickleball_court_each_run_their_own_rooms_there(): void
+    {
+        $court = Building::factory()->create(['name' => 'Pickleball Court', 'department_id' => null]);
+        $this->seed(DemoStaffSeeder::class);
+
+        $this->assertNull($court->fresh()->department_id, 'nobody owns it');
+        $this->assertEqualsCanonicalizing(
+            Department::whereIn('name', ['Scholarship Office', 'NSTP'])->pluck('id')->all(),
+            $court->sharedDepartments()->pluck('departments.id')->all(),
+        );
+        $this->assertTrue(User::where('email', 'scholarship@campus.test')->firstOrFail()->is_head);
+    }
+
     public function test_a_seeded_staff_account_can_sign_in_and_edit_its_departments_building(): void
     {
         $this->seed(DemoStaffSeeder::class);

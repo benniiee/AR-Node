@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import L from 'leaflet';
 import { createDestinationPinIcon } from '../mapIcons';
@@ -7,6 +7,8 @@ import { APP_TAG } from '../mobileApi';
 import { createTileLayer, campusLatLngBounds, lockToCampus, CAMPUS_CENTER, CAMPUS_MAP_LOCK, GPS_HIDDEN_LAYERS, GPS_FLAVOR, ROUTE_CASING } from '../campusMap';
 import { drawBuildings, drawPathways, bindLabelZoom, drawRouteDirection } from '../campusLayers';
 import { startBearing } from '../routeArrows';
+import { inAppBrowser } from '../iphoneCheck';
+import { lowDetail } from '../lowDetail';
 import { sunPosition, STOREY_M } from '../sunShadow';
 import FollowView3D from './FollowView3D';
 import { useSatelliteLayer } from '../useSatellite';
@@ -962,6 +964,9 @@ export default function ARView({
     const [camError, setCamError] = useState(null);
     const [orientStatus, setOrientStatus] = useState('waiting');
     const [compassBlocked, setCompassBlocked] = useState(false);
+    // Opened inside an app's own browser (Messenger, Facebook...): it usually blocks the motion sensors.
+    const inApp = useMemo(() => (typeof navigator === 'undefined' ? '' : inAppBrowser(navigator.userAgent)), []);
+    const [inAppDismissed, setInAppDismissed] = useState(false);
     const [isBrave, setIsBrave] = useState(false);
     // WebGL context loss: banner + tap-to-rebuild (fresh renderer context).
     const [ctxLost, setCtxLost] = useState(false);
@@ -1884,7 +1889,7 @@ export default function ARView({
         }
         renderer.setSize(width, height);
         // Cap pixel ratio at 1.5 — the single biggest GPU win on mobile.
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+        renderer.setPixelRatio(lowDetail() ? 1 : Math.min(window.devicePixelRatio, 1.25));
         renderer.setClearColor(0x000000, 0); // transparent: video shows through
         renderer.setClearAlpha(0);
         renderer.domElement.style.background = 'transparent';
@@ -4221,6 +4226,46 @@ export default function ARView({
                     }}
                 >
                     {compassWarn}
+                </div>
+            )}
+
+            {/* Opened inside Messenger, Facebook, Instagram...: those browsers often give the page no motion
+                sensors and never ask, so no button here can fix it. Say how to open it in a real browser. */}
+            {inApp && !inAppDismissed && (
+                <div
+                    role="alert"
+                    className="ar-notice is-attention"
+                    style={{
+                        top: `calc(env(safe-area-inset-top) + ${compassWarn ? 150 : 78}px)`,
+                        right: isWide ? 'auto' : 10, width: isWide ? 380 : undefined,
+                        display: 'flex', alignItems: 'center', gap: 10,
+                    }}
+                >
+                    <span style={{ flex: 1 }}>
+                        You opened this inside {inApp}, which blocks the compass, so the view cannot turn with your phone.
+                        Tap &bull;&bull;&bull; at the top and choose &ldquo;Open in browser&rdquo; (Safari or Chrome).
+                    </span>
+                    <button type="button" className="ar-btn" onClick={() => setInAppDismissed(true)}>OK</button>
+                </div>
+            )}
+
+            {/* iPhone: the compass needs permission, and Safari only asks from inside a tap. The automatic
+                ask happens after the view opens, outside one, so it is refused without a prompt: ask here. */}
+            {compassBlocked && hasCompassPrompt && !(inApp && !inAppDismissed) && (
+                <div
+                    role="alert"
+                    className="ar-notice is-attention"
+                    style={{
+                        top: `calc(env(safe-area-inset-top) + ${compassWarn ? 150 : 78}px)`,
+                        right: isWide ? 'auto' : 10, width: isWide ? 380 : undefined,
+                        display: 'flex', alignItems: 'center', gap: 10,
+                    }}
+                >
+                    <span style={{ flex: 1 }}>
+                        The view cannot turn with your phone until the compass is allowed.
+                        If you tapped &ldquo;Don&rsquo;t Allow&rdquo;, close this tab and open the app again.
+                    </span>
+                    <button type="button" className="ar-btn" onClick={() => { requestCompass(); }}>Turn on compass</button>
                 </div>
             )}
 

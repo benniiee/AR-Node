@@ -217,3 +217,26 @@ export function noRouteMessage({ rain = false, heat = false } = {}) {
     if (heat) return 'Open-air paths are closed: it is too hot right now.';
     return 'No route there right now.';
 }
+
+/**
+ * The weather with a demo on top (presentations: /map's menu), so routing, the weather pill and the
+ * sky all behave as they would for real: 'rain' = raining now (outdoor paths closed, rain mode on),
+ * 'heat' = heat mode (a dangerous heat index now, outdoor paths closed). 'live' (or anything else) =
+ * the weather unchanged. A demo also works offline or with no forecast: it says "ok" itself.
+ */
+export function demoWeather(weather, demo) {
+    if (demo !== 'rain' && demo !== 'heat') return weather;
+    const base = { ...weather, status: 'ok', demo };
+    if (demo === 'rain') {
+        return {
+            ...base, raining_now: true, raining_now_source: 'demo', rain_mode: true, condition: 'rain',
+            rain_probability: Math.max(90, Number(weather?.rain_probability) || 0),
+            rain_multiplier: Number(weather?.rain_penalty) || 2,
+        };
+    }
+    const limit = Number(weather?.heat_mode_c) || 40;
+    return {
+        ...base, heat_mode: true, raining_now: false, rain_mode: false, rain_multiplier: 1,
+        heat_index_c: Math.max(limit + 2, Number(weather?.heat_index_c) || 0), heat_category: 'danger',
+    };
+}

@@ -263,14 +263,17 @@ test('a wall along an opening is cut only between the pillars', () => {
 });
 
 test('a pond is a closed wall for the router, and its fish stay in the water', async () => {
-    const { pondBarriers, pondFish, fishAt, pondFromPoints } = await import('./campusObjects.js');
+    const { objectBarriers, pondFish, fishAt, pondFromPoints } = await import('./campusObjects.js');
     const { pointInPolygon } = await import('./campusGeometry.js');
     const { fromLocalMeters } = await import('./geo.js');
     const ll = (e, n) => { const p = fromLocalMeters(6.913, 122.061, e, n); return { lat: p.latitude, lng: p.longitude }; };
     // An L-shaped pond, 10 m by 8 m with a corner cut out.
     const pond = { id: 4, seed: 11, ...pondFromPoints([ll(0, 0), ll(10, 0), ll(10, 4), ll(4, 4), ll(4, 8), ll(0, 8)]) };
     assert.equal(pondFromPoints([ll(0, 0), ll(1, 1)]), null, 'three points at least');
-    const [barrier] = pondBarriers([pond, { id: 5, kind: 'tree', latitude: 6.9, longitude: 122 }]);
+    const [barrier] = objectBarriers([pond, { id: 5, kind: 'tree', latitude: 6.9, longitude: 122 }]);
+    // A parking lot is a closed box too: routes go round it, not across the stalls.
+    const [lot] = objectBarriers([{ id: 6, kind: 'parking', latitude: 6.913, longitude: 122.061, width_m: 16, length_m: 20, rotation_deg: 0 }]);
+    assert.equal(lot.coordinates.length, 5, 'four corners, closed');
     assert.equal(barrier.coordinates.length, 7, 'closed: back to its first point');
     assert.deepEqual(barrier.coordinates[0], barrier.coordinates[6]);
     const fish = pondFish(pond);

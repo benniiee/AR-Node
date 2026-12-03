@@ -22,7 +22,7 @@ import { vehicleModel } from '../parkingVehicles.js';
 import { polygonCentroid, floorCountLabel, statusLabel, interiorPoint, bridgeKindLabel, deckLevelLabel, pathwayWidthM, bridgeDeckHeightM, pointInPolygon } from './campusGeometry.js';
 import { floorAria, floorOf } from './floors.js';
 import { doorFrames, doorGapWalls, DOOR_HEIGHT_M } from './doors.js';
-import { planFromLink, stairTreads, walkLine, footprint } from './stairGeometry.js';
+import { planFromLink, stairTreads, walkLine, footprint, stairWallSides } from './stairGeometry.js';
 import { fromLocalMeters, toLocalMeters } from './geo.js';
 import { convexHull, clipToConvex, cutStairwells } from './planarGeometry.js';
 import {
@@ -33,6 +33,7 @@ import {
 import { arrowsAlong, startBearing } from './routeArrows.js';
 import { appearanceOf, roofLayers, roofColorOf, BAY_M } from './buildingAppearance.js';
 import { isDue } from './framePacing.js';
+import { lowDetail } from './lowDetail.js';
 import { walkAlong, WALK_STEP_M, CARRY_STEP_M } from './workerGait.js';
 import {
     sunPosition, shadowRings, buildingHeightM, shadowOpacity, penumbraLayers, shadowColor,
@@ -227,6 +228,8 @@ export function prepareCampusPanes(map) {
         };
         map.on('zoomend', blur);
         blur();
+        // Low detail: hard edges, the blur is redone on every frame of a pan.
+        if (lowDetail()) pane.style.filter = 'none';
     }
 }
 
@@ -240,7 +243,8 @@ export function drawSkyTint(map, altitudeDeg) {
         const pane = map.createPane('skyTint');
         pane.style.zIndex = 375;
         pane.style.pointerEvents = 'none';
-        pane.style.mixBlendMode = 'multiply';
+        // Low detail: a plain see-through sheet; blending with the tiles costs on every frame.
+        if (!lowDetail()) pane.style.mixBlendMode = 'multiply';
     }
     const { color, opacity } = skyTint(altitudeDeg);
     if (!map._skyTint) {
@@ -262,6 +266,8 @@ export function drawSkyTint(map, altitudeDeg) {
     }
     map._skyTint.style.background = color;
     map._skyTint.style.opacity = String(opacity);
+    // Clear by day: off the page, so the browser does not composite an empty sheet.
+    map._skyTint.style.display = opacity > 0 ? '' : 'none';
 }
 
 /** Wall colours for the 2.5D look: `shade` facing away from the sun, `lit` facing it. */
@@ -394,8 +400,10 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
         const up = (p) => raise(p);
         const hit = [];
         const seeThrough = lift > 0 && xray && (xray.has ? xray.has(b.id) : xray.includes(b.id));
-        // How its department dressed it (Building Studio); the plain look when nobody has.
-        const look = appearanceOf(b);
+        // How its department dressed it (Building Studio); the plain look when nobody has, or in low
+        // detail (slower phones), where only walls, roof and doors are drawn.
+        const lite = lowDetail();
+        const look = appearanceOf(lite ? null : b);
         const H = buildingHeightM(b);
         const placeLabel = () => {
             const c = polygonCentroid(b.polygon);
@@ -428,7 +436,7 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
                     fill: true, fillColor: fill, fillOpacity: seeThrough ? 0.18 : (b.status === 'under_construction' ? 0.35 : 0.97),
                     lineJoin: 'round', interactive: Boolean(popup), className: popup ? 'campus-hit' : '',
                 }).addTo(layer));
-                if (b.status === 'under_construction' || seeThrough) continue;
+                if (b.status === 'under_construction' || seeThrough || lite) continue;
                 // Contact shading: the foot of a wall is darker where sky light
                 // is blocked by the ground (ambient occlusion), fading upwards.
                 const at = (p, f) => raise(p, f);
@@ -496,7 +504,7 @@ export function drawBuildings(layer, buildings, { popup = null, skipId = null, s
         const slopes = lift > 0 && !seeThrough && b.status === 'existing' && look.roof.style !== 'flat'
             ? slopedRoof25D(layer, b, look, { raise, H, sun, depth, outline: style, interactive: Boolean(popup) })
             : null;
-        const flatRoof = lift > 0 && b.status === 'existing' && !seeThrough && !slopes;
+        const flatRoof = lift > 0 && b.status === 'existing' && !seeThrough && !slopes && !lite;
         const surface = flatRoof
             ? (look.roof.color
                 ? mixHex(mixHex(look.roof.color, '#000000', 0.25), look.roof.color, roofLight(sun))
@@ -915,6 +923,8 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
     const walls = visibleWalls(b.polygon, viewDeg)
         .sort((w1, w2) => Math.min(depth(w2.a), depth(w2.b)) - Math.min(depth(w1.a), depth(w1.b)));
     const [shade, lit] = SITE.blocks[theme] || SITE.blocks.light;
+    // Low detail: the walls, slabs and plain columns only (no block courses or scaffolding).
+    const lite = lowDetail();
     for (const w of walls) {
         const len = lengthM(w);
         // Hollow blocks up to this side's height (some sides further behind than others).
@@ -924,15 +934,16 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
             color: mixHex(fill, '#000000', 0.35), weight: 0.6, fillColor: fill, fillOpacity: 0.97, lineJoin: 'round', ...click,
         }).addTo(layer));
         // Block courses.
-        for (let y = 0.8; y < top - 0.1; y += 0.8) line([at(w.a, y), at(w.b, y)], mixHex(fill, '#000000', 0.4), 0.7, 0.6);
+        if (!lite) for (let y = 0.8; y < top - 0.1; y += 0.8) line([at(w.a, y), at(w.b, y)], mixHex(fill, '#000000', 0.4), 0.7, 0.6);
         // Floor slabs and columns, the columns standing bare above the walls.
         for (let k = 1; k < levels; k += 1) line([at(w.a, k * storeyH), at(w.b, k * storeyH)], SITE.concrete, 2.2);
         const bays = Math.max(1, Math.round(len / 4.5));
         for (let i = 0; i <= bays; i += 1) {
             const p = along(w, i / bays);
-            line([at(p, 0), at(p, H + 0.6)], SITE.concreteEdge, 3.2);
+            if (!lite) line([at(p, 0), at(p, H + 0.6)], SITE.concreteEdge, 3.2);
             line([at(p, 0), at(p, H + 0.6)], SITE.concrete, 2);
         }
+        if (lite) continue;
         // Scaffolding a metre out from the wall: standards, braces and a plank every 2 m up.
         const scaffTop = Math.min(H + 1, top + 1.5);
         const o = { a: move(w.a, w.normalDeg, 1), b: move(w.b, w.normalDeg, 1) };
@@ -962,8 +973,9 @@ function drawSite25D(layer, b, { raise, kLng, sun, theme, viewDeg, depth, intera
     };
 
     const style = b.construction_style || 'crane';
-    const withCrane = style !== 'workers';
-    const withWorkers = style === 'workers' || style === 'workers_crane';
+    // Low detail (slower phones): the site without its crew or crane, the costliest thing on the map.
+    const withCrane = style !== 'workers' && !lowDetail();
+    const withWorkers = (style === 'workers' || style === 'workers_crane') && !lowDetail();
 
     // The tower crane, standing out from the longest side facing the viewer, its jib over the building.
     const front = walls.reduce((best, w) => (!best || lengthM(w) > lengthM(best) ? w : best), null);
@@ -1729,7 +1741,8 @@ export function drawShadows(layer, buildings, { date = new Date(), lat, lng } = 
     // is one non-zero path, so within a copy overlaps never double up.
     const pane = layer._map?.getPane('campusShadow') ? 'campusShadow' : undefined;
     const fill = shadowColor(sun);
-    for (const { fraction, opacity } of penumbraLayers(base * 1.25)) {
+    // Low detail: one copy at full length instead of the fading stack.
+    for (const { fraction, opacity } of lowDetail() ? [{ fraction: 1, opacity: base }] : penumbraLayers(base * 1.25)) {
         const rings = [];
         for (const b of cast) {
             for (const ring of shadowRings(b.polygon, buildingHeightM(b) * fraction, sun)) {
@@ -1975,10 +1988,11 @@ const STAIR_RISER = '#a35f00';
  * (not cleared). `liftOf(floor)` is the latitude lift of that floor's plate.
  *   muted: floors below the one being looked at (grey, see-through)
  *   ghost: climbs to a floor that is cut away (faint, ends at its outline)
- *   walls: a footbridge's staircase, as built: a solid concrete body under each flight and a parapet
- *          along both its sides (the far one behind the steps, the near one in front)
+ *   walls: a footbridge's staircase, as built: solid concrete walls along both sides of each flight and
+ *          round its landings (the far ones behind the steps, the near ones in front)
+ *   wallsOnly: just those walls, drawn again over a deck that would otherwise cover them
  */
-export function drawStairs25D(layer, link, a, b, liftOf, { muted = false, ghost = false, walls = false } = {}) {
+export function drawStairs25D(layer, link, a, b, liftOf, { muted = false, ghost = false, walls = false, wallsOnly = false } = {}) {
     if (!a || !b) return;
     const { plan, bottom, top } = planFromLink(link, a, b);
     const l0 = liftOf(floorOf(bottom));
@@ -1994,18 +2008,8 @@ export function drawStairs25D(layer, link, a, b, liftOf, { muted = false, ghost 
     // Far (north) to near (south): nearer steps cover the ones behind them.
     const centreN = (t) => t.ring.reduce((sum, p) => sum + p[1], 0) / t.ring.length;
     const parts = stairTreads(plan).sort((x, y) => centreN(y) - centreN(x) || x.u - y.u);
-    // Each flight's two sides: [from, to] corner points and the heights there; north side first.
-    const sides = [];
-    if (walls) {
-        for (const s of plan.segments) {
-            if (s.kind !== 'flight') continue;
-            const r = ((s.yawDeg + 90) * Math.PI) / 180;
-            for (const k of [-1, 1]) {
-                const off = [Math.sin(r) * k * (plan.widthM / 2), Math.cos(r) * k * (plan.widthM / 2)];
-                sides.push({ far: off[1] > 0, a: [s.from.e + off[0], s.from.n + off[1]], b: [s.to.e + off[0], s.to.n + off[1]], ua: s.from.u, ub: s.to.u });
-            }
-        }
-    }
+    // The walls' sides (stairWallSides); the far ones face north, away from the viewer.
+    const sides = walls || wallsOnly ? stairWallSides(plan).map((w) => ({ ...w, far: w.outward[1] > 0 })) : [];
     // A parapet's top, RAIL_M above the steps: lifted at the stairs' own scale, past the top floor's plate.
     const perMetre = plan.rise > 0 ? (l1 - l0) / plan.rise : 0;
     const railLL = ([e, n], u) => {
@@ -2015,9 +2019,9 @@ export function drawStairs25D(layer, link, a, b, liftOf, { muted = false, ghost 
     const wallStyle = { stroke: true, color: FOOTBRIDGE.edge, weight: 0.6, opacity: alpha, fillColor: FOOTBRIDGE.concrete, fillOpacity: alpha, interactive: false };
     const parapet = (w) => L.polygon([toLL(w.a, w.ua), toLL(w.b, w.ub), railLL(w.b, w.ub), railLL(w.a, w.ua)], wallStyle).addTo(layer);
     // Behind the steps: the far parapets, and the near sides' solid body from the ground up to the steps.
-    sides.filter((w) => w.far).forEach(parapet);
+    sides.filter((w) => w.far && !w.open).forEach(parapet);
     sides.filter((w) => !w.far).forEach((w) => L.polygon([toLL(w.a, 0), toLL(w.b, 0), toLL(w.b, w.ub), toLL(w.a, w.ua)], { ...wallStyle, fillColor: mixHex(FOOTBRIDGE.concrete, '#000000', 0.12) }).addTo(layer));
-    for (const t of parts) {
+    for (const t of wallsOnly ? [] : parts) {
         // The riser under a tread shows when it faces the viewer (south).
         if (t.riser && Math.cos(((t.facingDeg - 180) * Math.PI) / 180) > 0.05) {
             const [r0, r1] = t.riser;
@@ -2032,7 +2036,8 @@ export function drawStairs25D(layer, link, a, b, liftOf, { muted = false, ghost 
         }).addTo(layer);
     }
     // In front of the steps: the near parapets.
-    sides.filter((w) => !w.far).forEach(parapet);
+    sides.filter((w) => !w.far && !w.open).forEach(parapet);
+    if (wallsOnly) return;
     // Where the top of the plan is not exactly on the upper node: a short
     // dashed link on the upper floor so the two still read as connected.
     const end = fromLocalMeters(bottom.latitude, bottom.longitude, plan.end.e, plan.end.n);
@@ -2105,6 +2110,7 @@ export function drawBridges(layer, bridges, { popup = null, skipId = null, theme
         const toLocal = (p) => ({ x: (p.lng - ref.lng) * k, z: (p.lat - ref.lat) * 111320 });
         const toLL = (p) => up({ lat: +ref.lat + p.z / 111320, lng: +ref.lng + p.x / k });
         const ring = b.polygon.map(toLocal);
+        const stairs = [];
         if (lift > 0) {
             const under = Math.max(0, (heightM - DECK_SLAB_M) / heightM);
             // The ground it crosses, faint; pillars at the deck's corners; the deck's edge facing the viewer.
@@ -2119,7 +2125,9 @@ export function drawBridges(layer, bridges, { popup = null, skipId = null, theme
                 const a = nodeById.get(l.node_a_id);
                 const z = nodeById.get(l.node_b_id);
                 if (!a || !z || floorOf(a) === floorOf(z) || !(onDeck(a) || onDeck(z))) continue;
-                drawStairs25D(layer, l, a, z, (f) => (f > 0 ? lift : 0), { muted: Boolean(b.closed), walls: true });
+                // The steps here, under the deck; their walls after it (below), so the deck does not hide them.
+                drawStairs25D(layer, l, a, z, (f) => (f > 0 ? lift : 0), { muted: Boolean(b.closed) });
+                stairs.push([l, a, z]);
                 const { plan, bottom } = planFromLink(l, a, z);
                 const base = toLocal({ lat: +bottom.latitude, lng: +bottom.longitude });
                 for (const f of footprint(plan)) {
@@ -2162,6 +2170,7 @@ export function drawBridges(layer, bridges, { popup = null, skipId = null, theme
             cut.outline.forEach((part) => seg(part, concrete ? FOOTBRIDGE.edge : style.color, style.weight));
             cut.wellEdges.forEach((part) => seg(part, STAIR_TREAD, 1.5));
         }
+        for (const [l, a, z] of stairs) drawStairs25D(layer, l, a, z, (f) => (f > 0 ? lift : 0), { muted: Boolean(b.closed), wallsOnly: true });
         if (lift > 0) {
             // Parapets along the long sides (the walking line's direction): solid cream concrete with a top edge.
             const rail = (RAIL_M + heightM) / heightM;
@@ -2230,7 +2239,7 @@ export function drawWalls25D(layer, borders, { theme = 'light', sun = null, buil
             // middle alone was drawn over a building that hides only part of it.
             const [a, c] = [pts[i - 1], pts[i]];
             const lenM = Math.hypot((+c.lat - +a.lat) * 111320, (+c.lng - +a.lng) * 111320 * Math.cos((+a.lat * Math.PI) / 180));
-            const n = Math.max(1, Math.ceil(lenM / WALL_PIECE_M));
+            const n = Math.max(1, Math.ceil(lenM / (lowDetail() ? WALL_PIECE_M * 4 : WALL_PIECE_M)));
             const at = (t) => ({ lat: +a.lat + (+c.lat - +a.lat) * t, lng: +a.lng + (+c.lng - +a.lng) * t });
             for (let k = 0; k < n; k += 1) segs.push([at(k / n), at((k + 1) / n)]);
         }
@@ -2251,7 +2260,7 @@ export function drawWalls25D(layer, borders, { theme = 'light', sun = null, buil
         L.polygon([[+a.lat, +a.lng], [+b.lat, +b.lng], up(b), up(a)], {
             stroke: false, fillColor: fill, fillOpacity: 1, interactive: false,
         }).addTo(into);
-        L.polyline([[+a.lat, +a.lng], [+b.lat, +b.lng]], { color: mixHex(fill, '#000000', 0.35), weight: 0.6, opacity: 0.8, interactive: false }).addTo(into);
+        if (!lowDetail()) L.polyline([[+a.lat, +a.lng], [+b.lat, +b.lng]], { color: mixHex(fill, '#000000', 0.35), weight: 0.6, opacity: 0.8, interactive: false }).addTo(into);
         // Its top: a darker edge (a wall running north-south shows mostly as this line).
         L.polyline([up(a), up(b)], { color: mixHex(fill, '#000000', 0.45), weight: 2.5, opacity: 0.95, lineCap: 'round', interactive: false }).addTo(into);
     }
@@ -2323,7 +2332,7 @@ function drawPonds(layer, frontLayer, ponds, { onSelect, selectedId, onMove, onT
         L.polygon(latlngs, { color: POND_TONES.rimEdge, weight: 1, opacity: 0.8, fill: false, interactive: false }).addTo(layer);
         if (onSelect) water.on('click', (e) => { L.DomEvent.stopPropagation(e); onSelect(o); });
         const fish = pondFish(o);
-        for (const f of fish) {
+        for (const f of lowDetail() ? [] : fish) {
             const shape = (opts) => L.polygon([[0, 0]], { interactive: false, ...opts }).addTo(layer);
             const ring = () => L.circle([0, 0], { radius: 0.1, color: POND_TONES.shine, weight: 1.2, opacity: 0, fill: false, interactive: false }).addTo(layer);
             const dot = (color) => L.circle([0, 0], { radius: 0.01, stroke: false, fillColor: color, fillOpacity: 0, interactive: false }).addTo(layer);
@@ -2855,7 +2864,7 @@ export function drawCampusObjects(layer, objects, { extrude = false, sun = null,
     drawPonds(layer, frontLayer, placed.filter((p) => p.kind === 'pond'), { onSelect, selectedId, onMove, onTransform });
     const list = placed.filter((o) => o.kind !== 'parking' && o.kind !== 'pond');
     // Shadows first, all on the ground layer.
-    if (extrude && sun) {
+    if (extrude && sun && !lowDetail()) {
         const fill = shadowColor(sun);
         const opacity = shadowOpacity(sun) * 0.85;
         for (const o of list) {
@@ -3095,6 +3104,18 @@ const MOVE_HANDLE_ICON = L.divIcon({
 
 /** One tree: the trunk standing up to the crown, then the crown's puffs (or a palm's fronds), lit from above. */
 function drawTree25D(into, o, liftM, hit, outline, interactive, { belowHeight = null, aboveHeight = null } = {}) {
+    if (lowDetail()) {
+        // Low detail: a trunk line and one round crown at its height, instead of a crown of many puffs.
+        if (aboveHeight !== null) return;
+        const h = Number(o.height_m) || 6;
+        const top = [+o.latitude + liftM(h * 0.65), +o.longitude];
+        L.polyline([[+o.latitude, +o.longitude], top], { color: OBJECT_TONES.trunk, weight: 2, interactive: false }).addTo(into);
+        hit(L.circle(top, {
+            radius: (Number(o.width_m) || 4) / 2, color: outline?.color || '#2f5d24', weight: outline?.weight || 1,
+            fillColor: TREE_GREENS[0], fillOpacity: 0.95, interactive,
+        }).addTo(into));
+        return;
+    }
     const visual = treeVisualParts(o);
     const m = visual.model;
     const rand = seededRandom((Number(o.seed) || 1) + 3);

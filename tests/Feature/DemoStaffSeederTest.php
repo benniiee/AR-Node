@@ -54,6 +54,20 @@ class DemoStaffSeederTest extends TestCase
         $this->postJson('/api/login', ['email' => 'canteen@campus.test', 'password' => 'password'])->assertOk();
     }
 
+    public function test_the_two_colleges_building_gets_a_dean_for_each_college(): void
+    {
+        $building = Building::factory()->create(['name' => 'CSWCD & CAIS', 'department_id' => null]);
+        $this->seed(DemoStaffSeeder::class);
+        $this->seed(DemoStaffSeeder::class);
+
+        $cais = Department::where('name', 'CAIS')->value('id');
+        $cswcd = Department::where('name', 'CSWCD')->value('id');
+        $this->assertSame($cais, $building->fresh()->department_id);
+        $this->assertSame([$cswcd], $building->sharedDepartments()->pluck('departments.id')->all());
+        $this->assertSame(['CAIS Dean', 'CSWCD Dean'], User::whereIn('email', ['cais@campus.test', 'cswcd@campus.test'])->orderBy('email')->pluck('name')->all());
+        $this->assertTrue(User::where('email', 'cswcd@campus.test')->firstOrFail()->is_head);
+    }
+
     public function test_a_seeded_staff_account_can_sign_in_and_edit_its_departments_building(): void
     {
         $this->seed(DemoStaffSeeder::class);

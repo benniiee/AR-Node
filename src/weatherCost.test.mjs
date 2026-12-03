@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
     edgeRainFactor, nodeRainStatus, nodeRainLabel, rainRiskOf, cachedWeather, NODE_STATUS, WEATHER_MAX_STALE_MINUTES, rainEffectOf,
+    demoWeather, exposedPathsClosed,
 } from './weatherCost.js';
 
 // ---- graded penalties: the server now sends values between 1 and the maximum
@@ -62,3 +63,20 @@ assert.equal(rainEffectOf({ raining_now: false, rain_mode: false, rain_multiplie
 assert.equal(rainEffectOf(null), 'off');
 assert.match(nodeRainLabel('outside', { rain_mode: true, rain_multiplier: 1, rain_probability: 9 }), /still routed as usual/);
 assert.match(nodeRainLabel('outside', { rain_mode: true, rain_multiplier: 1.5, rain_probability: 30 }), /covered paths preferred/);
+
+// ---- the /map weather demo: rain or heat closes the exposed paths, whatever the real weather
+{
+    const live = { status: 'ok', raining_now: false, rain_mode: false, rain_probability: 3, heat_mode: false, heat_index_c: 29, heat_mode_c: 40, rain_penalty: 2 };
+    assert.equal(demoWeather(live, 'live'), live, 'live: untouched');
+    assert.equal(exposedPathsClosed(live), false);
+    const rain = demoWeather(live, 'rain');
+    assert.equal(exposedPathsClosed(rain), true, 'rain demo closes them');
+    assert.equal(rain.rain_multiplier, 2);
+    assert.equal(nodeRainStatus('outside', rain), NODE_STATUS.RED);
+    const heat = demoWeather(live, 'heat');
+    assert.equal(exposedPathsClosed(heat), true, 'heat demo closes them');
+    assert.equal(heat.raining_now, false);
+    assert.ok(heat.heat_index_c > 40);
+    // Offline (no forecast at all): the demo still works.
+    assert.equal(exposedPathsClosed(demoWeather({ status: 'unavailable' }, 'heat')), true);
+}

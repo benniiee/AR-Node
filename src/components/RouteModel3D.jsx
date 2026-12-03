@@ -5,11 +5,12 @@ import { toLocalMeters, fromLocalMeters } from '../geo';
 import { floorOf, floorAria } from '../floors';
 import { buildingHeightM, sunPosition } from '../sunShadow';
 import { doorFrames, DOOR_HEIGHT_M } from '../doors';
-import { planFromLink, stairTreads, walkLine, footprint } from '../stairGeometry';
+import { planFromLink, stairTreads, walkLine, footprint, stairWallSides } from '../stairGeometry';
 import { makeLabel, disposeTree } from './StairPreview3D';
 import { pointInPolygon, bridgeDeckHeightM, pathwayWidthM } from '../campusGeometry';
 import { convexHull, clipToConvex, cutStairwells } from '../planarGeometry';
 import { treeModel, treeVisualParts, trunkTopM, seededRandom, shedRoof, objectRect, parkingLayout, parkingCarRotation, gateStyle, pondRing, pondFish, fishAt, pondSplash } from '../campusObjects';
+import { lowDetail } from '../lowDetail';
 import { appearanceOf, roofLayers, roofColorOf, DEFAULT_WALL, DEFAULT_DOOR, BAY_M, ITEM_BY_TYPE } from '../buildingAppearance';
 import { drawStudioItems, itemBaseY } from './buildingItems3D';
 import { buildStudioItemGroup } from './buildingItems3D';
@@ -235,13 +236,14 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
     }
 
     // Scaffolding round the outside: two rows of standards, ledgers and planks every 2 m, cross braces.
+    // Low detail leaves it out (each plank is its own mesh).
     const lift = 2;
     const scaffTop = Math.min(height + 1, wallTop + 1.5);
     const standards = [];
     const ledgers = [];
     const braces = [];
     const boards = [];
-    for (const side of sides) {
+    for (const side of lowDetail() ? [] : sides) {
         const off = (m, t) => ({ x: side.a.x + side.d.x * t + side.n.x * m, z: side.a.z + side.d.z * t + side.n.z * m });
         const bays = Math.max(1, Math.round(side.len / 2.2));
         for (let i = 0; i <= bays; i += 1) {
@@ -289,8 +291,9 @@ export function drawConstructionSite(into, ring, height, floors, seed, style = '
         into.add(board);
     }
 
-    const withCrane = style !== 'workers';
-    const withWorkers = style === 'workers' || style === 'workers_crane';
+    // Low detail (slower phones): the site without its crew or crane.
+    const withCrane = style !== 'workers' && !lowDetail();
+    const withWorkers = (style === 'workers' || style === 'workers_crane') && !lowDetail();
     const long = sides.reduce((best, side) => (side.len > best.len ? side : best), sides[0]);
     const along = 0.25 + rand() * 0.5;
     const sitePos = {
@@ -1981,7 +1984,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                 ring,
                 height: buildingHeightM(b),
                 floors: b.floors,
-                look: appearanceOf(b),
+                look: appearanceOf(lowDetail() ? null : b),
                 doors: doorFrames(b.polygon, b.doors).map((d) => ({
                     a: xz(d.a.lat, d.a.lng), b: xz(d.b.lat, d.b.lng), normalDeg: d.normalDeg, edge: d.edge,
                 })),
@@ -2024,7 +2027,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         }
         // Its outside as its department dressed it (Building Studio), or the plain look with windows.
         const roofTop = b.status === 'under_construction' ? height : drawBuildingExterior(group, {
-            ring, height, floors: b.floors, look: appearanceOf(b),
+            ring, height, floors: b.floors, look: appearanceOf(lowDetail() ? null : b),
             doors: doorFrames(b.polygon, b.doors).map((d) => ({ a: xz(d.a.lat, d.a.lng), b: xz(d.b.lat, d.b.lng), normalDeg: d.normalDeg, edge: d.edge })),
             studio: studio && b.id === studio.buildingId ? studio : null,
         });
@@ -2279,7 +2282,15 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             if (!Number.isFinite(+o.latitude) || !Number.isFinite(+o.longitude)) continue;
             const base = xz(o.latitude, o.longitude);
             const rotY = -((Number(o.rotation_deg) || 0) * Math.PI) / 180;
-            if (o.kind === 'tree') {
+            if (o.kind === 'tree' && lowDetail()) {
+                // Low detail: a trunk and one low-polygon crown, instead of a crown of many puffs.
+                const h = Number(o.height_m) || 6;
+                const r = (Number(o.width_m) || 4) / 2;
+                box(0.3, h * 0.6, 0.3, trunkMat, base.x, h * 0.3, base.z);
+                const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), leafMats[0]);
+                crown.position.set(base.x, h * 0.6 + r * 0.7, base.z);
+                group.add(crown);
+            } else if (o.kind === 'tree') {
                 const visual = treeVisualParts(o);
                 const m = visual.model;
                 const leaf = leafMats[Math.floor(seededRandom((Number(o.seed) || 1) + 3)() * leafMats.length)];
@@ -2411,7 +2422,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
                     group.add(rim);
                 }
                 if (!group.userData.fish) group.userData.fish = [];
-                for (const f of pondFish(o)) {
+                for (const f of lowDetail() ? [] : pondFish(o)) {
                     const koi = koiMesh(f);
                     group.add(koi.mesh);
                     // Splash: two rings spreading on the water and a few drops (pondSplash), hidden between splashes.
@@ -2591,6 +2602,7 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         return inside;
     };
     /** A footbridge's staircase as built: solid concrete side walls, and (outside the deck) a roof sloping with it. */
+    const STAIR_WALL_T = 0.15;
     const dressBridgeStairs = (plan, bottom, top, deck) => {
         const y0 = yOf(bottom);
         const y1 = yOf(top);
@@ -2601,14 +2613,72 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
         const roofed = (e, n) => deck.roofed && !underRing(base.x + e, base.z - n, deckRing);
         const hw = plan.widthM / 2;
         const rings = footprint(plan);
+        // As built (see the campus photos): solid walls a slab thick (inner face, outer face, top) from the
+        // ground to a parapet above the steps, a brown handrail along their tops, a square pier at their
+        // foot and, on a wide flight, a handrail down the middle; above that the stair is open under its
+        // roof. Where a flight meets a landing a wall goes only up to the landing. Under a raised deck the
+        // parapet stops at the deck's underside (never through it), and a wall ending near one of the
+        // deck's pillars is carried on to it.
+        const deckH = bridgeDeckHeightM(deck);
+        const underside = deckH - Math.min(DECK_SLAB_M, Math.max(0.05, deckH));
+        const raised = deckH > 0.6;
+        const covered = (p) => raised && underRing(base.x + p[0], base.z - p[1], deckRing);
+        const slabWall = (a, b, outward, ta, tb) => {
+            const out = (p) => [p[0] + outward[0] * STAIR_WALL_T, p[1] + outward[1] * STAIR_WALL_T];
+            const [a2, b2] = [out(a), out(b)];
+            quad([at(...a, y0), at(...b, y0), at(...b, tb), at(...a, ta)], concreteMat);
+            quad([at(...a2, y0), at(...b2, y0), at(...b2, tb), at(...a2, ta)], concreteMat);
+            quad([at(...a, ta), at(...b, tb), at(...b2, tb), at(...a2, ta)], concreteMat);
+        };
+        const rail = (p, q) => {
+            const v = (o) => new THREE.Vector3(o.x, o.y, o.z);
+            group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(v(p), v(q)), 1, 0.035, 6), postMat));
+        };
+        const pillars = raised ? deckRing.map((p) => [p.x - base.x, base.z - p.z]) : [];
+        for (const w of stairWallSides(plan)) {
+            const isFlight = w.ua !== w.ub;
+            const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+            const pieces = isFlight ? Math.max(1, Math.ceil(len / 0.25)) : 1;
+            const point = (t) => [w.a[0] + (w.b[0] - w.a[0]) * t, w.a[1] + (w.b[1] - w.a[1]) * t];
+            const topAt = (t, under) => {
+                const y = yAt(w.ua + (w.ub - w.ua) * t) + (w.open ? 0 : RAIL_M);
+                return under ? Math.min(y, underside) : y;
+            };
+            const mid = (p) => [p[0] + (w.outward[0] * STAIR_WALL_T) / 2, p[1] + (w.outward[1] * STAIR_WALL_T) / 2];
+            for (let i = 0; i < pieces; i += 1) {
+                const [t0, t1] = [i / pieces, (i + 1) / pieces];
+                const under = covered(point((t0 + t1) / 2));
+                const [ta, tb] = [topAt(t0, under), topAt(t1, under)];
+                slabWall(point(t0), point(t1), w.outward, ta, tb);
+                if (!w.open && !under) rail(at(...mid(point(t0)), ta + 0.06), at(...mid(point(t1)), tb + 0.06));
+            }
+            if (w.open) continue;
+            if (isFlight) {
+                const foot = mid(w.ua < w.ub ? w.a : w.b);
+                const p = at(...foot, 0);
+                post(p.x, p.z, y0, yAt(Math.min(w.ua, w.ub)) + RAIL_M + 0.12, 0.38, concreteMat);
+            }
+            for (const [end, t] of [[w.a, 0], [w.b, 1]]) {
+                if (!covered(end)) continue;
+                const near = pillars.map((p) => [p, Math.hypot(p[0] - end[0], p[1] - end[1])]).sort((x, y) => x[1] - y[1])[0];
+                const top = topAt(t, true);
+                if (near && near[1] > 0.35 && near[1] < 3) slabWall(end, near[0], w.outward, top, top);
+            }
+        }
+        // The handrail down the middle of a wide flight, on a post at each end.
+        if (plan.widthM >= 2) {
+            for (const s of plan.segments) {
+                if (s.kind !== 'flight') continue;
+                const [p, q] = [at(s.from.e, s.from.n, yAt(s.from.u) + 0.9), at(s.to.e, s.to.n, yAt(s.to.u) + 0.9)];
+                rail(p, q);
+                post(p.x, p.z, yAt(s.from.u), p.y, 0.06);
+                post(q.x, q.z, yAt(s.to.u), q.y, 0.06);
+            }
+        }
         plan.segments.forEach((s, i) => {
             if (s.kind === 'landing') {
                 const ring = rings[i].ring;
                 const lift = yAt(s.center.u);
-                ring.forEach(([e, n], k) => {
-                    const [e2, n2] = ring[(k + 1) % ring.length];
-                    quad([at(e, n, y0), at(e2, n2, y0), at(e2, n2, lift), at(e, n, lift)], concreteMat);
-                });
                 if (roofed(s.center.e, s.center.n)) {
                     const roofY = lift + ROOF_CLEAR_M;
                     roofPanel(ring.map(([e, n]) => at(e, n, roofY)), s.depth);
@@ -2618,11 +2688,6 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             }
             const side = { e: Math.sin(((s.yawDeg + 90) * Math.PI) / 180), n: Math.cos(((s.yawDeg + 90) * Math.PI) / 180) };
             const edge = (p, k, w) => ({ e: p.e + side.e * w * k, n: p.n + side.n * w * k });
-            for (const k of [-1, 1]) {
-                const a = edge(s.from, k, hw);
-                const b = edge(s.to, k, hw);
-                quad([at(a.e, a.n, y0), at(b.e, b.n, y0), at(b.e, b.n, yAt(s.to.u) + RAIL_M), at(a.e, a.n, yAt(s.from.u) + RAIL_M)], concreteMat);
-            }
             if (roofed((s.from.e + s.to.e) / 2, (s.from.n + s.to.n) / 2)) {
                 const w = hw + ROOF_OVERHANG_M / 2;
                 const [a, b, c, d] = [edge(s.from, -1, w), edge(s.to, -1, w), edge(s.to, 1, w), edge(s.from, 1, w)];
@@ -2885,8 +2950,9 @@ export default function RouteModel3D({ route, buildings, links, bridges = [], ob
             host.setAttribute('data-nogl', '1');
             return undefined;
         }
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-        renderer.shadowMap.enabled = true;
+        // Low detail: standard resolution and no shadows, the two biggest costs on a slow phone.
+        renderer.setPixelRatio(lowDetail() ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = !lowDetail();
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab;';
         host.appendChild(renderer.domElement);

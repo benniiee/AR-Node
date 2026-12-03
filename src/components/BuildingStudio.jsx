@@ -655,7 +655,7 @@ export default function BuildingStudio({
     const original = appearanceOf(building);
     const originalDoors = (Array.isArray(building.doors) ? building.doors : [])
         .filter((d) => d && Number.isFinite(+d.lat) && Number.isFinite(+d.lng))
-        .map((d) => ({ lat: +d.lat, lng: +d.lng, width_m: doorWidth(d) }));
+        .map((d) => ({ lat: +d.lat, lng: +d.lng, width_m: doorWidth(d), ...(d.node_id ? { node_id: Number(d.node_id) } : {}) }));
     const [draft, setDraft] = useState({ look: original, doors: originalDoors });
     const [past, setPast] = useState([]);
     const [future, setFuture] = useState([]);
@@ -727,6 +727,13 @@ export default function BuildingStudio({
         setDoors((prev) => [...prev, { lat: s.lat, lng: s.lng, width_m: newDoorWidth }]);
     };
     const setDoorWidthAt = (k, width) => setDoors((prev) => prev.map((p, i) => (i === k ? { ...p, width_m: width } : p)));
+    // An office whose door is in the outside wall (no door from inside the building): the door opens into it only.
+    const setDoorOfficeAt = (k, nodeId) => setDoors((prev) => prev.map((p, i) => {
+        if (i !== k) return p;
+        const { node_id: _drop, ...rest } = p;
+        return nodeId ? { ...rest, node_id: Number(nodeId) } : rest;
+    }));
+    const rooms = nodes.filter((n) => n.building_id === building.id && n.type === 'location' && n.name && (Number(n.floor_level) || 0) === 0);
     const fitsDoor = (k, s, width) => !placedDoors(points, doors).some((d, i) => i !== k
         && Math.hypot(...toLocalMeters(d.lat, d.lng, s.lat, s.lng)) < (d.width + width) / 2);
     const moveDoorTo = (k, lat, lng) => {
@@ -1033,6 +1040,18 @@ export default function BuildingStudio({
                                                     max={MAX_DOOR_WIDTH_M}
                                                     onChange={(w) => setDoorWidthAt(k, w)}
                                                 />
+                                                {rooms.length > 0 && (
+                                                    <div className="studio-stepper-row">
+                                                        <label className="studio-stepper-label" htmlFor={`studio-door-into-${k}`}>Opens into</label>
+                                                        <select
+                                                            id={`studio-door-into-${k}`} className="ui-select" style={{ maxWidth: 210 }}
+                                                            value={doors[k]?.node_id ?? ''} onChange={(e) => setDoorOfficeAt(k, e.target.value)}
+                                                        >
+                                                            <option value="">The building (entrance)</option>
+                                                            {rooms.map((n) => <option key={n.id} value={n.id}>{n.name} only (its own door)</option>)}
+                                                        </select>
+                                                    </div>
+                                                )}
                                                 {movingDoor === k && (
                                                     <div className="studio-stepper-row">
                                                         <span className="studio-stepper-label">Slide along wall</span>

@@ -375,6 +375,9 @@ const WALL_END_STEP_M = 1.2;
 export function wallEndWaypoints(walls) {
     const out = [];
     (walls || []).forEach((w, gi) => {
+        // A shut gate's barrier joins two walls: its ends are not open. Turning points past them sat on the
+        // wall's own line, and a route slid along that line through the gate.
+        if (w?.shut_gate) return;
         const c = (w?.coordinates || []).filter((p) => Number.isFinite(+p.lat) && Number.isFinite(+p.lng));
         if (c.length < 2) return;
         const first = c[0];
@@ -556,11 +559,34 @@ function buildGraph(nodes, borders = [], rainMultiplier = 1, links = [], shade =
         byFloor.get(f).push(node);
     }
 
+    // Offices with their own outside door (a door with office_of): that door opens into the office
+    // only, and the office is reached only through it, never from the rest of the building.
+    const officeDoors = new Map();
+    for (const node of nodes) {
+        if (node.office_of != null && byId[String(node.office_of)]) {
+            const key = String(node.office_of);
+            if (!officeDoors.has(key)) officeDoors.set(key, new Set());
+            officeDoors.get(key).add(String(node.id));
+        }
+    }
+    const sameBuilding = (a, b) => a.building_id != null && String(a.building_id) === String(b.building_id);
+    /** Its own door's link to its office: kept even where the Gabriel test would drop it. */
+    const ownDoor = (a, b) => officeDoors.get(String(a.id))?.has(String(b.id)) || officeDoors.get(String(b.id))?.has(String(a.id));
+    const officeBlocked = (a, b) => {
+        for (const [x, y] of [[a, b], [b, a]]) {
+            if (!sameBuilding(x, y)) continue;
+            if (x.office_of != null && officeDoors.has(String(x.office_of)) && String(y.id) !== String(x.office_of)) return true;
+            if (officeDoors.has(String(x.id)) && !officeDoors.get(String(x.id)).has(String(y.id))) return true;
+        }
+        return false;
+    };
+
     for (const floorNodes of byFloor.values()) {
         for (let i = 0; i < floorNodes.length; i++) {
             for (let j = i + 1; j < floorNodes.length; j++) {
                 const a = floorNodes[i];
                 const b = floorNodes[j];
+                if (officeDoors.size && officeBlocked(a, b)) continue;
                 const dist = haversineDistance(
                     a.latitude, a.longitude, a.elevation || 0,
                     b.latitude, b.longitude, b.elevation || 0
@@ -568,7 +594,7 @@ function buildGraph(nodes, borders = [], rainMultiplier = 1, links = [], shade =
                 if (segmentCrossesBorder(a, b, borders)) continue;
                 // A wall's turning point links to every point it can see nearby, not only Gabriel neighbours:
                 // it is the corner a route turns at, and pruning its links forced a V through a third point.
-                const corner = (a.wall_end || b.wall_end) && dist <= WALL_END_REACH_M;
+                const corner = ((a.wall_end || b.wall_end) && dist <= WALL_END_REACH_M) || (officeDoors.size && ownDoor(a, b));
                 if (!corner && !isGabrielEdge(a, b, floorNodes, dist, borders)) continue;
 
                 const cost = dist * edgeRainFactor(a.path_type, b.path_type, rainMultiplier)
@@ -912,7 +938,13 @@ export function computeRoute(nodes, destinationId, userLat, userLng, userElevati
     const closedBridges = (options.bridges || []).filter((br) => br?.closed && Array.isArray(br.polygon) && br.polygon.length >= 3);
     if (closedBridges.length && nodes) nodes = nodes.filter((n) => !onClosedDeck(n, closedBridges));
     // Visitors have no stored nodes at all, only the outdoor network: the virtual nodes are their map.
-    if (doorNodes.length) nodes = [...(nodes || []), ...doorNodes];
+    if (doorNodes.length) {
+        // An office's own door is named after the office ("Scholarship Office door").
+        const named = new Map((nodes || []).map((n) => [String(n.id), n]));
+        const withNames = doorNodes.map((d) => (d.office_of != null && named.get(String(d.office_of))?.name
+            ? { ...d, name: `${named.get(String(d.office_of)).name} door` } : d));
+        nodes = [...(nodes || []), ...withNames];
+    }
     if (!nodes || nodes.length === 0) {
         return { success: false, message: 'No nodes on the map yet.' };
     }

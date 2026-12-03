@@ -74,3 +74,13 @@ test('a route goes round a bend in a wall, outside it, to the way in', () => {
     assert.ok(!steps.some(([a, b]) => a.type !== 'user' && segmentCrossesBorder(a, b, wall)), 'never through the wall');
     assert.ok(r.path.some((p) => p.latitude > at(0, 30).latitude), 'over the top of the bend, outside it');
 });
+
+test('the barrier of a shut gate gets no turning points at its ends', async () => {
+    // The barrier joins two walls, so its ends are not open. Turning points past them sat on the wall's own
+    // line, and on the real map a route slid along that line through a staff gate.
+    const { wallEndWaypoints } = await import('./pathfinding.js');
+    const { gateBarriers } = await import('./campusObjects.js');
+    const gate = { id: 37, kind: 'gate', access: 'staff', latitude: LAT, longitude: LNG, width_m: 18.6, rotation_deg: 119.1 };
+    assert.deepEqual(wallEndWaypoints(gateBarriers([gate])), []);
+    assert.equal(wallEndWaypoints([{ group_id: 1, coordinates: [ll(0, 0), ll(20, 0)] }]).length, 2, 'an ordinary wall still has both');
+});

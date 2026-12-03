@@ -243,6 +243,9 @@ export default function CampusEditor({
     // Legacy column, kept as it was: the campus now comes from the campus areas.
     const campus = record?.campus === 'B' ? 'B' : 'A';
     const [departmentId, setDepartmentId] = useState(record?.department_id ? String(record.department_id) : '');
+    // Other colleges or offices in the same building (two colleges in one): each runs its own rooms there.
+    const [sharedIds, setSharedIds] = useState(() => (record?.shared_departments || []).map((d) => String(d.id)));
+    const toggleShared = (id) => setSharedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
     // Doors belong to the building's department: its staff manage them, never an admin (BuildingController).
     const ownerName = record?.department?.name || departments.find((d) => String(d.id) === String(record?.department_id))?.name || 'its department';
     const manageDoors = !canChangeDepartment;
@@ -584,6 +587,9 @@ export default function CampusEditor({
         setDoors((prev) => [...prev, { lat: s.lat, lng: s.lng, width_m: newDoorWidth }]);
     };
     const setDoorWidthAt = (k, width) => setDoors((prev) => prev.map((p, i) => (i === k ? { ...p, width_m: width } : p)));
+    // An office whose door is in the outside wall (no door from inside the building): the door opens into it only.
+    const setDoorOfficeAt = (k, nodeId) => setDoors((prev) => prev.map((p, i) => (i === k ? { ...p, node_id: nodeId ? Number(nodeId) : null } : p)));
+    const rooms = nodesInside.filter((n) => n.type === 'location' && n.name && (Number(n.floor_level) || 0) === 0);
     // Moving door k: tap a wall (map or 3D), or slide it along its wall.
     const [movingDoor, setMovingDoor] = useState(null);
     const fits = (k, s, width) => !placedDoors(points, doors).some((d, i) => i !== k
@@ -701,7 +707,7 @@ export default function CampusEditor({
                     closed,
                     closed_reason: closed ? closedReason.trim() : null,
                     // Re-snapped onto the (possibly reshaped) outline, like a building's.
-                    doors: placedDoors(points, doors).map((d) => ({ lat: d.lat, lng: d.lng, width_m: d.width })),
+                    doors: placedDoors(points, doors).map((d) => ({ lat: d.lat, lng: d.lng, width_m: d.width, ...(d.nodeId ? { node_id: Number(d.nodeId) } : {}) })),
                     status,
                     source,
                 };
@@ -724,10 +730,13 @@ export default function CampusEditor({
                     polygon: points,
                     // Re-snapped onto the (possibly reshaped) outline; doors left
                     // far from it by a reshape are dropped.
-                    ...(manageDoors ? { doors: placedDoors(points, doors).map((d) => ({ lat: d.lat, lng: d.lng, width_m: d.width })) } : {}),
+                    ...(manageDoors ? { doors: placedDoors(points, doors).map((d) => ({ lat: d.lat, lng: d.lng, width_m: d.width, ...(d.nodeId ? { node_id: Number(d.nodeId) } : {}) })) } : {}),
                     source,
                     osm_ref: ref,
-                    ...(canChangeDepartment ? { department_id: departmentId === '' ? null : Number(departmentId) } : {}),
+                    ...(canChangeDepartment ? {
+                        department_id: departmentId === '' ? null : Number(departmentId),
+                        shared_department_ids: departmentId === '' ? [] : sharedIds.filter((id) => id !== String(departmentId)).map(Number),
+                    } : {}),
                     ...(canEditHours ? { opening_hours: hours } : {}),
                     ...(canChangeDepartment && departmentId === '' ? { category } : {}),
                     // Rooms filed here follow a moved building: the server moves
@@ -911,6 +920,18 @@ export default function CampusEditor({
                                         <span className="cf-door-row-label">Width</span>
                                         <WidthStepper value={doorWidth(doors[k])} onChange={(w) => setDoorWidthAt(k, w)} label={`${DoorWord} ${k + 1} width`} />
                                     </div>
+                                    {!isBridge && rooms.length > 0 && (
+                                        <div className="cf-door-row">
+                                            <label className="cf-door-row-label" htmlFor={`cf-door-into-${k}`}>Opens into</label>
+                                            <select
+                                                id={`cf-door-into-${k}`} className="ui-select cf-door-into"
+                                                value={doors[k]?.node_id ?? ''} onChange={(e) => setDoorOfficeAt(k, e.target.value)}
+                                            >
+                                                <option value="">The building (entrance)</option>
+                                                {rooms.map((n) => <option key={n.id} value={n.id}>{n.name} only (its own door)</option>)}
+                                            </select>
+                                        </div>
+                                    )}
                                     {movingDoor === k && (
                                         <div className="cf-door-slide" role="group" aria-label={`Slide door ${k + 1} along its wall`}>
                                             <button type="button" className="cf-width-btn" onClick={() => slideDoor(k, -0.25)} aria-label="Slide back 25 centimetres">&lsaquo;</button>
@@ -1074,6 +1095,21 @@ export default function CampusEditor({
                                 </label>
                             )}
                         </div>
+                        {canChangeDepartment && departmentId !== '' && (
+                            <fieldset className="ui-field" style={{ border: 0, padding: 0, margin: 0 }}>
+                                <legend className="ui-label">Shared with</legend>
+                                <span className="ui-hint">
+                                    Another college or office in this building. Its staff add and run their own rooms here;
+                                    the building itself, its doors, hours and corridors stay with {departmentName(departmentId)}.
+                                </span>
+                                {departments.filter((d) => String(d.id) !== String(departmentId)).map((d) => (
+                                    <label key={d.id} className="mt-check">
+                                        <input type="checkbox" checked={sharedIds.includes(String(d.id))} onChange={() => toggleShared(String(d.id))} />
+                                        <span>{d.name}</span>
+                                    </label>
+                                ))}
+                            </fieldset>
+                        )}
                         <div className="ui-field">
                             <label className="ui-label" htmlFor="cf-status">Status</label>
                             <select
@@ -1364,6 +1400,7 @@ export const CAMPUS_EDITOR_CSS = `
     .cf-door-btn.is-danger:hover { border-color: rgba(255, 85, 102, 0.55); }
     .cf-door-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 36px; }
     .cf-door-row-label { font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.7); }
+    .cf-door-into { max-width: 230px; }
     @media (max-width: 480px) {
         .cf-door-top { flex-wrap: wrap; }
         .cf-door-actions { flex: 1 1 100%; }

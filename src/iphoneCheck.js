@@ -50,6 +50,21 @@ export function detectBrowser(ua = '') {
     return detectIos(ua) ? 'Safari' : '';
 }
 
+/**
+ * The app's in-app browser this page was opened in (a link tapped in Messenger, Facebook, Instagram...),
+ * or '' in a real browser. These often block the motion sensors and never ask, so the camera view cannot
+ * turn with the phone: the page should be opened in Safari or Chrome instead.
+ */
+export function inAppBrowser(ua = '') {
+    if (/MessengerForiOS|FB_IAB\/MESSENGER|Orca-Android/i.test(ua)) return 'Messenger';
+    if (/FBAN|FBAV|FB_IAB/.test(ua)) return 'Facebook';
+    if (/Instagram/.test(ua)) return 'Instagram';
+    if (/\bLine\//.test(ua)) return 'LINE';
+    if (/MicroMessenger/.test(ua)) return 'WeChat';
+    if (/musical_ly|BytedanceWebview/.test(ua)) return 'TikTok';
+    return '';
+}
+
 /** How many steps worked in a row from step 1 (the first gap is where it stopped). */
 export function stepsInARow(done = []) {
     const set = new Set(done.map(Number));

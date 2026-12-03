@@ -155,7 +155,7 @@ class ClosureController extends Controller
             $node = $closure->node;
 
             return $node !== null && ($node->department_id === $own
-                || ($node->building_id !== null && $node->building?->department_id === $own));
+                || (bool) $node->building?->managedBy($own, $node->department_id));
         }
 
         return false;

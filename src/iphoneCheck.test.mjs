@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectIos, detectBrowser, stepsInARow, buildReport, deviceKind, STEPS } from './iphoneCheck.js';
+import { detectIos, detectBrowser, stepsInARow, buildReport, deviceKind, STEPS, inAppBrowser } from './iphoneCheck.js';
 
 const SAFARI_17 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
 const CHROME_IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1';
@@ -48,4 +48,13 @@ test('only ticking a later step still reports how far they got (the first real r
     assert.match(report, /Checked on: Windows PC \(not the iPhone/);
     assert.equal(deviceKind(SAFARI_17), 'iPhone');
     assert.equal(deviceKind(ANDROID), 'Android phone');
+});
+
+test('in-app browsers are recognised, real browsers are not', () => {
+    const iosBase = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+    assert.equal(inAppBrowser(`${iosBase} [FBAN/MessengerForiOS;FBAV/470.0.0.40.110;FBBV/600000000]`), 'Messenger');
+    assert.equal(inAppBrowser(`${iosBase} [FBAN/FBIOS;FBAV/470.0.0.40.110]`), 'Facebook');
+    assert.equal(inAppBrowser(`${iosBase} Instagram 330.0.0.0.0 (iPhone14,5; iOS 17_5)`), 'Instagram');
+    assert.equal(inAppBrowser(`${iosBase} Version/17.5 Safari/604.1`), '');
+    assert.equal(inAppBrowser(`${iosBase} CriOS/126.0.6478.54 Mobile/15E148 Safari/604.1`), '');
 });

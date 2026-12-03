@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { C } from '../uiTokens';
+import { lowDetail } from '../lowDetail';
 import { buildScene, animateCranes, person, ROUTE } from './RouteModel3D';
 import { floorOf } from '../floors';
 import { disposeTree } from './StairPreview3D';
@@ -70,9 +71,9 @@ export default function FollowView3D({
             host.setAttribute('data-nogl', '1');
             return undefined;
         }
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+        renderer.setPixelRatio(lowDetail() ? 1 : Math.min(window.devicePixelRatio || 1, 1.35));
         renderer.setClearColor(0x14151a, 1);
-        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.enabled = !lowDetail();
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
         host.appendChild(renderer.domElement);

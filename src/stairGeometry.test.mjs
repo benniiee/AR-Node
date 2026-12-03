@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     planStairs, planFromLink, fitYaw, fitAngle, stairWalkLength, flightsForShape, shapeIdOf,
-    stairInstruction, landingTurns, footprint, meanAngle, normalizeFlights, bearingOf, walkedShapeLabel,
+    stairInstruction, landingTurns, footprint, meanAngle, normalizeFlights, bearingOf, walkedShapeLabel, stairWallSides,
 } from './stairGeometry.js';
 
 const near = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -157,4 +157,20 @@ test('the route card names the turn the way it is walked, matching the 3D stairs
     assert.equal(walkedShapeLabel('up', flightsForShape('l-right')), 'Turns right');
     assert.equal(walkedShapeLabel('down', flightsForShape('l-right')), 'Turns left');
     assert.equal(walkedShapeLabel('down', flightsForShape('straight')), 'Straight');
+});
+
+test('stairWallSides: both sides of each flight, and a landing walled except where the flights meet it', () => {
+    const plan = planStairs({ rise: 4, yawDeg: 228, flights: [{ angle_deg: 30, turn_deg: 0 }, { angle_deg: 30, turn_deg: 90 }] });
+    const sides = stairWallSides(plan);
+    assert.equal(sides.length, 2 + 4 + 2);
+    const landing = sides.filter((s) => s.ua === s.ub && s.ua > 0 && s.ua < plan.rise);
+    assert.equal(landing.length, 4);
+    assert.equal(landing.filter((s) => s.open).length, 2);
+    // Just outside the steps, so a wall never shares a face with the step ends.
+    const first = plan.segments[0];
+    const [a] = sides;
+    assert.ok(Math.hypot(a.a[0] - first.from.e, a.a[1] - first.from.n) > plan.widthM / 2);
+    // A U-turn landing: both flights leave by the same long edge.
+    const u = stairWallSides(planStairs({ rise: 4, flights: [{ angle_deg: 30, turn_deg: 0 }, { angle_deg: 30, turn_deg: 180 }] }));
+    assert.equal(u.filter((s) => s.open).length, 1);
 });

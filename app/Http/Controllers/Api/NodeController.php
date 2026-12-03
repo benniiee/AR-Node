@@ -49,12 +49,13 @@ class NodeController extends Controller
             if ($user->department_id === null) {
                 return response()->json([]);
             }
-            // Same rule as editing (authorizeNode): rooms in their department's buildings
-            // count as theirs, also ones a handover left filed under the old department.
+            // Everything in the buildings they work in (their own, and ones shared with their department,
+            // so a sharing college sees the corridors it connects its rooms to), also rooms a handover left
+            // filed under the old department. Editing is narrower (authorizeNode).
             $query->where(fn ($q) => $q
                 ->where('department_id', $user->department_id)
                 ->orWhereNull('building_id')
-                ->orWhereIn('building_id', Building::where('department_id', $user->department_id)->select('id')));
+                ->orWhereIn('building_id', Building::staffedBy($user->department_id)->select('id')));
         }
 
         return response()->json($query->get());
@@ -140,7 +141,7 @@ class NodeController extends Controller
         if (! $user->isAdmin()
             && $node->building_id !== null
             && ($node->department_id === null || $node->department_id !== $user->department_id)
-            && ! $this->inOwnBuilding($user, $node)
+            && ! Building::staffedBy($user->department_id)->whereKey($node->building_id)->exists()
         ) {
             abort(403, 'You can only view nodes from your own department.');
         }
@@ -305,7 +306,7 @@ class NodeController extends Controller
      */
     private function staffBuildingFor(User $user, ?int $buildingId, float $lat, float $lng): Building
     {
-        $own = Building::where('department_id', $user->department_id)->get();
+        $own = Building::staffedBy($user->department_id)->get();
 
         if ($own->isEmpty()) {
             throw ValidationException::withMessages([
@@ -392,7 +393,7 @@ class NodeController extends Controller
             $this->inOwnBuilding($user, $node),
             403,
             $node->building_id !== null
-                ? 'Only staff of the department that owns this building can edit its nodes.'
+                ? 'Only staff of the department that runs this room (or owns this building) can edit it.'
                 : 'Only an admin can edit nodes outside buildings.'
         );
     }
@@ -402,7 +403,6 @@ class NodeController extends Controller
      */
     private function inOwnBuilding(User $user, Node $node): bool
     {
-        return $node->building_id !== null && $user->department_id !== null
-            && Building::whereKey($node->building_id)->where('department_id', $user->department_id)->exists();
+        return $node->building_id !== null && (bool) $node->building?->managedBy($user->department_id, $node->department_id);
     }
 }

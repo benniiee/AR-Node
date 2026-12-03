@@ -765,6 +765,8 @@ export function bordersWithGates(borders, objects) {
 export function gateBarriers(gates) {
     return (gates || []).filter((g) => g?.kind === 'gate').map((g, i) => ({
         group_id: 60000 + i,
+        // Joins two walls: no turning points of its own at its ends (pathfinding.wallEndWaypoints).
+        shut_gate: true,
         coordinates: gateEnds(g).map((q) => ({ lat: q.lat, lng: q.lng })),
     }));
 }
@@ -789,13 +791,14 @@ export function pondFromPoints(points) {
 }
 
 /**
- * The ponds' edges as closed walls for the router (borders with group ids from 70000 up): nobody walks
- * through water, so routes go round it. Not drawn as walls: only the router gets these.
+ * Ponds and parking lots as closed walls for the router (borders with group ids from 70000 up): nobody
+ * walks through water or across parked cars, so routes go round them, and between two lots. Not drawn as
+ * walls: only the router gets these.
  */
-export function pondBarriers(objects) {
-    return (objects || []).filter((o) => o?.kind === 'pond').flatMap((o) => {
-        const ring = pondRing(o);
-        return ring.length ? [{ group_id: 70000 + Number(o.id || 0), coordinates: [...ring, ring[0]] }] : [];
+export function objectBarriers(objects) {
+    return (objects || []).flatMap((o) => {
+        const ring = o?.kind === 'pond' ? pondRing(o) : o?.kind === 'parking' ? parkingLayout(o).outline : [];
+        return ring.length >= 3 ? [{ group_id: 70000 + Number(o.id || 0), coordinates: [...ring, ring[0]] }] : [];
     });
 }
 

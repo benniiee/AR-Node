@@ -17,7 +17,8 @@ import { useAutoSync } from '../useAutoSync';
 import { sessionHeaders, logVisit } from '../studentSession';
 import StairHint from './StairHint';
 import StairModal from './StairModal';
-import { nodeRainStatus, nodeRainLabel, rainMultiplierOf, heatModeActive, NODE_STATUS } from '../weatherCost';
+import { nodeRainStatus, nodeRainLabel, rainMultiplierOf, heatModeActive, NODE_STATUS, demoWeather } from '../weatherCost';
+import { lowDetail, lowDetailChosen, setLowDetail, judgeDevice } from '../lowDetail';
 import { createDestinationPinIcon } from '../mapIcons';
 import { createTileLayer, campusLatLngBounds, lockToCampus, CAMPUS_CENTER, CAMPUS_MIN_ZOOM, CAMPUS_MAX_ZOOM, CAMPUS_MAP_LOCK, GPS_HIDDEN_LAYERS, GPS_FLAVOR, ROUTE_CASING } from '../campusMap';
 // Same heading maths and compass convention (0° = north) the 3D view uses,
@@ -26,7 +27,7 @@ import { headingFromOrientationEvent, headingAccuracyFromEvent, createCompassWat
 import { SmoothPoint, SmoothAngle, createPovIcon, paintPovRotation } from '../povMotion';
 import { collectFloors, floorAria, floorOf, floorTag } from '../floors';
 import { drawBuildings, drawBridges, drawPathways, drawShadows, bindLabelZoom, prepareCampusPanes, drawRouteFloors, floorLiftDeg, drawStairs25D, stairRouteLine, drawSkyTint, drawWalls25D, drawCampusObjects, drawRouteDirection, directionArrowIcon, paneLayerGroup } from '../campusLayers';
-import { bordersWithGates, gateBarriers, pondBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
+import { bordersWithGates, gateBarriers, objectBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
 import { startBearing } from '../routeArrows';
 import { sunPosition, roofLiftM } from '../sunShadow';
 import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, gateStatus, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
@@ -47,6 +48,7 @@ import { formatDistance, formatWalkTime } from '../routeFormat';
 // deployment, where students cannot turn the closing off. (Plain import.meta.env: replaced at build time.)
 const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_DEMO_ACCOUNTS === 'true';
 const CAMPUS_DEMO_KEY = 'arnode.campusDemo';
+const WEATHER_DEMO_KEY = 'arnode.weatherDemo';
 
 // The 3D views bring three.js (about 600 kB), so they load only when opened. The service
 // worker still saves them at install (vite.config.js follows dynamic imports), so they work offline.
@@ -420,7 +422,29 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     // ── Weather ──────────────────────────────────────────────────────────
     // Live campus weather, read from OUR OWN /api/weather (never the
     // provider — the server caches and refreshes upstream on a schedule).
-    const [weather, applyWeather] = useWeather();
+    const [liveWeather, applyWeather] = useWeather();
+    // Presentations only (the menu, like the campus-hours demo): show what rain or heat mode does. The
+    // whole screen (routes, the weather pill, the sky) then works from the demo weather; kept for the tab.
+    const [weatherDemo, setWeatherDemoState] = useState(() => {
+        if (!SHOW_DEMO) return 'live';
+        try { return sessionStorage.getItem(WEATHER_DEMO_KEY) || 'live'; } catch { return 'live'; }
+    });
+    const setWeatherDemo = (mode) => {
+        setWeatherDemoState(mode);
+        try { sessionStorage.setItem(WEATHER_DEMO_KEY, mode); } catch { /* private mode: for this view only */ }
+    };
+    const weather = useMemo(() => demoWeather(liveWeather, weatherDemo), [liveWeather, weatherDemo]);
+    const NEXT_WEATHER_DEMO = { live: 'rain', rain: 'heat', heat: 'live' };
+    const WEATHER_DEMO_LABEL = { live: 'Demo: real weather', rain: 'Demo: raining now', heat: 'Demo: heat mode on' };
+    // Low detail for slower phones (lowDetail.js): set by hand here, or else by timing the first map draw.
+    const [lowDetailOn, setLowDetailOn] = useState(lowDetail);
+    const judgedRef = useRef(false);
+    const lowDetailItem = {
+        label: `Low detail: ${lowDetailOn ? 'on (faster)' : 'off'}${lowDetailChosen() ? '' : ' · auto'}`,
+        // The map picks SVG or canvas when it is created, so the switch reloads the page.
+        onClick: () => { setLowDetail(!lowDetailOn); setLowDetailOn(!lowDetailOn); window.location.reload(); },
+    };
+    const weatherDemoItem = SHOW_DEMO ? { label: WEATHER_DEMO_LABEL[weatherDemo], onClick: () => setWeatherDemo(NEXT_WEATHER_DEMO[weatherDemo]) } : null;
 
     // Why no route is drawn, when rain closed every way to the destination.
     const [noRoute, setNoRoute] = useState(null);
@@ -588,7 +612,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     const routeWalls = useMemo(() => {
         const walkable = walkableGates(objects, (g) => gateStatus(g, closures, new Date()));
         const shut = objects.filter((o) => o.kind === 'gate' && !walkable.includes(o));
-        return [...bordersWithGates(borders, walkable), ...gateBarriers(shut), ...pondBarriers(objects)];
+        return [...bordersWithGates(borders, walkable), ...gateBarriers(shut), ...objectBarriers(objects)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [borders, objects, gateStateKey]);
     // A new object whenever any part of the map a route depends on changes (routeService.shouldReroute).
@@ -775,8 +799,9 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     // once on mount and never needs re-running when render state changes.
     useEffect(() => {
         attachOrientation();
-        const onGesture = () => {
-            if (HAS_COMPASS_PROMPT && !compassAskedRef.current) {
+        const onGesture = (e) => {
+            // Only a click asks: on iPhone, Safari refuses an ask from pointerdown or focus without a prompt.
+            if (HAS_COMPASS_PROMPT && !compassAskedRef.current && e?.type === 'click') {
                 compassAskedRef.current = true;
                 try {
                     const asked = DeviceOrientationEvent.requestPermission();
@@ -802,10 +827,12 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
             }
         };
         window.addEventListener('pointerdown', onGesture, true);
+        window.addEventListener('click', onGesture, true);
         window.addEventListener('focus', onGesture);
         return () => {
             detachOrientation();
             window.removeEventListener('pointerdown', onGesture, true);
+            window.removeEventListener('click', onGesture, true);
             window.removeEventListener('focus', onGesture);
         };
     }, []);
@@ -1020,6 +1047,8 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
     useEffect(() => {
         if (mapInstance.current || !mapRef.current) return;
         const map = L.map(mapRef.current, {
+            // Low detail (slower phones): shapes painted on a canvas instead of thousands of SVG elements.
+            preferCanvas: lowDetail(),
             zoomControl: true,
             minZoom: CAMPUS_MIN_ZOOM,
             maxZoom: CAMPUS_MAX_ZOOM,
@@ -1160,6 +1189,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     <ul class="bp-list sw ui-stagger" aria-label="Places in ${escapeHtml(b.name)}" style="--sw-desktop-rows:4;--sw-phone-rows:3;--sw-desktop-row-h:45px;--sw-phone-row-h:45px">${rows}</ul>
                 </div>`;
         };
+        const drawStart = performance.now();
         drawPathways(pathwayLayerRef.current, pathways, { theme: GPS_FLAVOR });
         // The drawn walls stand up like the buildings (2.5D), shaded by the sun.
         if (wallLayerRef.current) {
@@ -1176,6 +1206,12 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         drawBuildings(buildingLayerRef.current, buildings, { popup, theme: GPS_FLAVOR, extrude: true, sun: sunForWalls, skipIds: routeBuildingIds });
         // After the buildings, raised like them (2.5D): the deck crosses over the road between them.
         if (bridgeLayerRef.current) drawBridges(bridgeLayerRef.current, bridges, { theme: GPS_FLAVOR, extrude: true, links, nodes });
+        // The first draw with the campus in it times this device (once ever, unless chosen in the menu);
+        // a slow one switches to low detail, reloading since the map's renderer is picked when it is made.
+        if (!judgedRef.current && buildings.length) {
+            judgedRef.current = true;
+            judgeDevice(performance.now() - drawStart).then((slow) => { if (slow) window.location.reload(); });
+        }
 
         // Long lists in the popup get the same scroll cue as the rest of the app.
         const map = mapInstance.current;
@@ -1185,7 +1221,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
         map.on('popupopen', onOpen);
         return () => { map.off('popupopen', onOpen); unbind(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [buildings, bridges, pathways, nodes, links, walls, objects, sunWallsKey, routeBuildingKey, gateStateKey]);
+    }, [buildings, bridges, pathways, nodes, links, walls, objects, sunWallsKey, routeBuildingKey, gateStateKey, lowDetailOn]);
 
     // Render node markers — destinations only, and only for the selected
     // floor. Intermediate route nodes stay hidden on the 2D screen; the path
@@ -2023,6 +2059,13 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                 .mnav-announce p { margin: 0; display: flex; align-items: flex-start; gap: 8px; color: ${C.white}; font-size: ${TYPE.desc}; font-weight: 600; line-height: 1.35; }
                 .mnav-announce p + p { margin-top: 6px; }
                 .mnav-announce svg { flex: none; margin-top: 1px; color: ${C.warning}; }
+                .mnav-demo-weather { border-color: rgba(56, 189, 248, 0.55); }
+                .mnav-demo-weather p { align-items: center; justify-content: space-between; gap: 12px; }
+                .mnav-demo-stop {
+                    flex: none; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.25);
+                    background: rgba(255,255,255,0.08); color: ${C.white}; font: inherit; font-weight: 700; cursor: pointer;
+                }
+                .mnav-demo-stop:focus-visible { outline: 2px solid ${C.focus}; outline-offset: 2px; }
                 .mnav-header {
                     position: relative; z-index: 1100;
                     display: flex; align-items: center; gap: 8px; flex: 0 0 auto; min-width: 0;
@@ -2731,10 +2774,10 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                 {isVisitor ? (
                     <>
                         <button type="button" className="mbtn mnav-visitor-btn" onClick={onSignIn}>Sign in</button>
-                        <AppMenu isVisitor showInstall={showInstall} demo={campusDemoItem} />
+                        <AppMenu isVisitor showInstall={showInstall} demo={[lowDetailItem, campusDemoItem, weatherDemoItem]} />
                     </>
                 ) : (
-                    <AppMenu session={session} sync={sync} showInstall={showInstall} onSignOut={onSignOut} demo={campusDemoItem} />
+                    <AppMenu session={session} sync={sync} showInstall={showInstall} onSignOut={onSignOut} demo={[lowDetailItem, campusDemoItem, weatherDemoItem]} />
                 )}
             </div>
             )}
@@ -2749,6 +2792,19 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                             <span>{a.text}</span>
                         </p>
                     ))}
+                </div>
+            )}
+            {/* The weather demo is on: say so plainly, so nobody takes it for the real weather. */}
+            {weatherDemo !== 'live' && (
+                <div className="mnav-announce mnav-demo-weather" role="status">
+                    <p>
+                        <span>
+                            {weatherDemo === 'rain'
+                                ? 'Demo: raining now. Outdoor paths are closed, so routes keep to covered walkways and buildings. Not the real weather.'
+                                : 'Demo: heat mode on (heat index over the limit). Outdoor paths are closed, so routes keep to covered walkways and buildings. Not the real weather.'}
+                        </span>
+                        <button type="button" className="mnav-demo-stop" onClick={() => setWeatherDemo('live')}>Stop demo</button>
+                    </p>
                 </div>
             )}
 
@@ -2768,7 +2824,7 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
             <div ref={mapWrapRef} className="mnav-mapwrap">
                 <div ref={mapRef} style={{ position: 'absolute', inset: 0 }} />
                 {/* The live 3D sky: above the buildings, below markers and controls, never tappable. */}
-                <React.Suspense fallback={null}><CloudField3D weather={weather} mapRef={mapInstance} /></React.Suspense>
+                {!lowDetailOn && <React.Suspense fallback={null}><CloudField3D weather={weather} mapRef={mapInstance} /></React.Suspense>}
                 {/* One pill for every notice: sync news, and errors (a failed
                     map load keeps its Try again button until it is handled). */}
                 {/* Route tools, bottom centre (same panel as Map / Satellite):

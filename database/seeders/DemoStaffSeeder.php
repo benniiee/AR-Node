@@ -24,8 +24,9 @@ class DemoStaffSeeder extends Seeder
     /**
      * kind: 'college' (its buildings are school buildings) or 'office' (office buildings).
      * buildings: building names this department owns.
+     * shares: building names it shares with their owner (two colleges in one building).
      *
-     * @var list<array{email: string, name: string, department: string, kind: string, color: string, buildings: list<string>, places?: list<string>, head?: bool}>
+     * @var list<array{email: string, name: string, department: string, kind: string, color: string, buildings: list<string>, shares?: list<string>, places?: list<string>, head?: bool}>
      */
     public const STAFF = [
         // CCS: the Dean runs the building; the IT and CS office staff run the office the Dean assigns them.
@@ -38,7 +39,9 @@ class DemoStaffSeeder extends Seeder
         ['email' => 'cte@campus.test', 'name' => 'CTE Staff', 'department' => 'CTE', 'kind' => 'college', 'color' => '#0891b2', 'buildings' => ['College of Teachers Education']],
         ['email' => 'ils@campus.test', 'name' => 'ILS Staff', 'department' => 'ILS', 'kind' => 'college', 'color' => '#ea580c', 'buildings' => ['ILS']],
         ['email' => 'msa@campus.test', 'name' => 'MSA Staff', 'department' => 'MSA', 'kind' => 'college', 'color' => '#65a30d', 'buildings' => ['MSA']],
-        ['email' => 'cais@campus.test', 'name' => 'CAIS Staff', 'department' => 'CAIS', 'kind' => 'college', 'color' => '#0d9488', 'buildings' => ['CAIS']],
+        // CSWCD & CAIS: two colleges in one building, CAIS owning it; each Dean runs their own college's rooms.
+        ['email' => 'cais@campus.test', 'name' => 'CAIS Dean', 'department' => 'CAIS', 'kind' => 'college', 'color' => '#0d9488', 'buildings' => ['CAIS', 'CSWCD & CAIS']],
+        ['email' => 'cswcd@campus.test', 'name' => 'CSWCD Dean', 'department' => 'CSWCD', 'kind' => 'college', 'color' => '#c026d3', 'buildings' => [], 'shares' => ['CSWCD & CAIS']],
         ['email' => 'canteen@campus.test', 'name' => 'Canteen Staff', 'department' => 'Canteen', 'kind' => 'office', 'color' => '#ca8a04', 'buildings' => ['Canteen']],
         ['email' => 'cashier@campus.test', 'name' => 'Cashier Staff', 'department' => 'Cashier', 'kind' => 'office', 'color' => '#9333ea', 'buildings' => ['Cashier']],
         ['email' => 'misto@campus.test', 'name' => 'Misto Staff', 'department' => 'Misto', 'kind' => 'office', 'color' => '#b45309', 'buildings' => ['Misto']],
@@ -61,6 +64,8 @@ class DemoStaffSeeder extends Seeder
         if (! User::where('email', 'ccs.dean@campus.test')->exists()) {
             User::where('email', 'ccs.staff@campus.test')->update(['email' => 'ccs.dean@campus.test', 'name' => 'CCS Dean']);
         }
+        // Likewise the CAIS staff account is the CAIS Dean (a name someone gave it since is kept).
+        User::where('email', 'cais@campus.test')->where('name', 'CAIS Staff')->update(['name' => 'CAIS Dean']);
 
         foreach (self::STAFF as $staff) {
             $department = Department::firstOrCreate(
@@ -74,6 +79,11 @@ class DemoStaffSeeder extends Seeder
                     'department_id' => $department->id,
                     'category' => $department->isOffice() ? 'office' : 'school',
                 ]);
+            }
+
+            // Buildings it shares with their owner: its staff place and run their own rooms there.
+            foreach (Building::whereIn('name', $staff['shares'] ?? [])->where('department_id', '!=', $department->id)->get() as $building) {
+                $building->sharedDepartments()->syncWithoutDetaching([$department->id]);
             }
 
             $user = User::firstOrCreate(['email' => $staff['email']], ['name' => $staff['name'], 'password' => 'password']);

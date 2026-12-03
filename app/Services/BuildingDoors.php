@@ -29,10 +29,11 @@ class BuildingDoors
     }
 
     /**
-     * Doors as stored: lat/lng (7 decimals) and an optional width, nothing else.
+     * Doors as stored: lat/lng (7 decimals), an optional width and, for an office's own outside door,
+     * the room it opens into (node_id); nothing else.
      *
      * @param  array<int, array<string, mixed>>  $doors
-     * @return list<array{lat: float, lng: float, width_m?: float}>
+     * @return list<array{lat: float, lng: float, width_m?: float, node_id?: int}>
      */
     public static function normalize(array $doors): array
     {
@@ -40,6 +41,7 @@ class BuildingDoors
             'lat' => round((float) $d['lat'], 7),
             'lng' => round((float) $d['lng'], 7),
             ...(isset($d['width_m']) ? ['width_m' => round((float) $d['width_m'], 2)] : []),
+            ...(! empty($d['node_id']) ? ['node_id' => (int) $d['node_id']] : []),
         ], $doors));
     }
 }

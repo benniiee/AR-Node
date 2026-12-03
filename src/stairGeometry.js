@@ -373,6 +373,47 @@ export function footprint(plan) {
 }
 
 /**
+ * The side walls of a staircase built in concrete (a footbridge's): both sides of every flight and every
+ * edge of every landing, each { a, b } as [east, north] ends `gapM` out past the steps, standing at heights
+ * `ua` / `ub` (metres above the bottom node), with its `outward` [east, north] unit normal.
+ * `open`: a landing edge a flight comes in or leaves by, so walled only below the landing, not above it.
+ */
+export function stairWallSides(plan, gapM = 0.05) {
+    const sides = [];
+    const nearSegment = (pt, p, q) => {
+        const dx = q[0] - p[0];
+        const dy = q[1] - p[1];
+        const t = Math.max(0, Math.min(1, ((pt.e - p[0]) * dx + (pt.n - p[1]) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(pt.e - (p[0] + dx * t), pt.n - (p[1] + dy * t)) < 0.3 + gapM;
+    };
+    plan.segments.forEach((s, i) => {
+        if (s.kind === 'flight') {
+            const r = unit(s.yawDeg + 90);
+            for (const k of [-1, 1]) {
+                const off = (plan.widthM / 2 + gapM) * k;
+                sides.push({
+                    a: [s.from.e + r.e * off, s.from.n + r.n * off], b: [s.to.e + r.e * off, s.to.n + r.n * off],
+                    ua: s.from.u, ub: s.to.u, outward: [r.e * k, r.n * k], open: false,
+                });
+            }
+            return;
+        }
+        const ring = rect(s.center, s.yawDeg, s.depth + 2 * gapM, s.width + 2 * gapM);
+        const ends = [plan.segments[i - 1]?.to, plan.segments[i + 1]?.from].filter(Boolean);
+        ring.forEach((p, k) => {
+            const q = ring[(k + 1) % ring.length];
+            const out = [(p[0] + q[0]) / 2 - s.center.e, (p[1] + q[1]) / 2 - s.center.n];
+            const len = Math.hypot(out[0], out[1]) || 1;
+            sides.push({
+                a: p, b: q, ua: s.center.u, ub: s.center.u, outward: [out[0] / len, out[1] / len],
+                open: ends.some((pt) => nearSegment(pt, p, q)),
+            });
+        });
+    });
+    return sides;
+}
+
+/**
  * Every step of the stairs for a 2.5D drawing: one tread per step and one
  * per landing, each a [east, north] ring with the height `u` it stands at
  * (metres above the bottom node), plus the riser (front face) under each

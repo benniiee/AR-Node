@@ -64,7 +64,9 @@ export function placedDoors(polygon, doors) {
     for (const d of Array.isArray(doors) ? doors : []) {
         if (!d || !Number.isFinite(+d.lat) || !Number.isFinite(+d.lng)) continue;
         const s = snapToOutline(polygon, +d.lat, +d.lng);
-        if (s && s.distM <= DOOR_SNAP_M) out.push({ ...s, width: doorWidth(d) });
+        // node_id: an office whose own door this is (it opens into that room only, not the building).
+        const nodeId = d.node_id != null && d.node_id !== '' ? String(d.node_id) : null;
+        if (s && s.distM <= DOOR_SNAP_M) out.push({ ...s, width: doorWidth(d), nodeId });
     }
     return out.slice(0, MAX_DOORS);
 }
@@ -108,6 +110,7 @@ export function doorFrames(polygon, doors) {
             b: toLatLng(sx + ux * half, sy + uy * half),
             edge: d.edge,
             width: half * 2,
+            nodeId: d.nodeId,
             normalDeg: ((Math.atan2(nx, ny) * 180) / Math.PI + 360) % 360,
         };
     });
@@ -167,6 +170,8 @@ export function doorWaypoints(buildings) {
                 name: `${b.short_name || b.name || 'Building'} entrance`,
                 latitude: d.lat, longitude: d.lng, elevation: 0,
                 floor_level: 0, path_type: 'inside', building_id: b.id,
+                // An office's own door: it leads into that office only (see buildGraph).
+                ...(d.nodeId ? { office_of: d.nodeId } : {}),
             });
         });
     }

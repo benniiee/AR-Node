@@ -51,7 +51,9 @@ export function buildingTargets(b, nodes, { limit = 4 } = {}) {
     const c = interiorPoint(b.polygon) || b.polygon[0];
     const dist = (n) => Math.hypot(...toLocalMeters(n.latitude, n.longitude, c.lat, c.lng));
     const doors = doorWaypoints([b]);
-    if (doors.length) return doors.map((d) => d.id);
+    // Its entrances, not an office's own door (that leads into the office only), unless it has nothing else.
+    const entrances = doors.filter((d) => d.office_of == null);
+    if (doors.length) return (entrances.length ? entrances : doors).map((d) => d.id);
     const inside = (nodes || []).filter((n) => floorOf(n) === 0
         && (n.building_id === b.id || buildingAt([b], n.latitude, n.longitude)));
     if (inside.length) return inside.sort((x, y) => dist(x) - dist(y)).slice(0, limit).map((n) => n.id);

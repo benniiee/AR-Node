@@ -181,15 +181,16 @@ class NodeLinkController extends Controller
         // Staff connect their own nodes, to each other or to the shared
         // outdoor network (nodes outside any building), e.g. an outside
         // stair up to a second-floor entrance. At least one end is theirs.
-        // "Theirs": inside one of their department's buildings. Same rule as NodeController.
-        $mine = fn (Node $node): bool => $node->building_id !== null && $user->department_id !== null
-            && Building::whereKey($node->building_id)->where('department_id', $user->department_id)->exists();
-        $shared = fn (Node $node): bool => $node->building_id === null;
+        // "Theirs": one they manage (Building::managedBy, same rule as NodeController). The other end may also be
+        // any node of a building they work in: a college sharing a building connects its rooms to the corridors.
+        $mine = fn (Node $node): bool => (bool) $node->building?->managedBy($user->department_id, $node->department_id);
+        $reachable = fn (Node $node): bool => $node->building_id === null
+            || Building::staffedBy($user->department_id)->whereKey($node->building_id)->exists();
 
         abort_unless(
-            ($mine($a) || $mine($b)) && ($mine($a) || $shared($a)) && ($mine($b) || $shared($b)),
+            ($mine($a) || $mine($b)) && ($mine($a) || $reachable($a)) && ($mine($b) || $reachable($b)),
             403,
-            'You can only connect your department\'s nodes, or one of them to an outdoor node.'
+            'You can only connect your department\'s nodes: to each other, to an outdoor node, or to the corridors of a building you share.'
         );
     }
 }

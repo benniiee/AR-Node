@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Database\Factories\BuildingFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -125,6 +127,47 @@ class Building extends Model
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);
+    }
+
+    /**
+     * Colleges or offices sharing this building with its owner (department_id), such as two colleges
+     * in one building: their staff place and run their own rooms in it, nothing else of it.
+     *
+     * @return BelongsToMany<Department, $this>
+     */
+    public function sharedDepartments(): BelongsToMany
+    {
+        return $this->belongsToMany(Department::class);
+    }
+
+    /**
+     * Buildings a department's staff work in: the ones it owns and the ones shared with it.
+     *
+     * @param  Builder<Building>  $query
+     */
+    public function scopeStaffedBy(Builder $query, ?int $departmentId): void
+    {
+        $query->where(fn (Builder $q) => $q
+            ->where('department_id', $departmentId)
+            ->orWhereHas('sharedDepartments', fn (Builder $d) => $d->whereKey($departmentId)));
+    }
+
+    /**
+     * May staff of `$departmentId` manage a node filed under `$nodeDepartmentId` in this building? The
+     * owner's staff manage everything in it except the rooms of a department it is shared with; a sharing
+     * department's staff manage only their own.
+     */
+    public function managedBy(?int $departmentId, ?int $nodeDepartmentId): bool
+    {
+        if ($departmentId === null) {
+            return false;
+        }
+        $sharing = $this->sharedDepartments->modelKeys();
+        if ($this->department_id === $departmentId) {
+            return $nodeDepartmentId === null || $nodeDepartmentId === $departmentId || ! in_array($nodeDepartmentId, $sharing, true);
+        }
+
+        return $nodeDepartmentId === $departmentId && in_array($departmentId, $sharing, true);
     }
 
     public function creator(): BelongsTo

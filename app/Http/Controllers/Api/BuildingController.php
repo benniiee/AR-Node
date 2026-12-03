@@ -11,6 +11,7 @@ use App\Services\GeoPoints;
 use App\Services\OpeningHours;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -26,7 +27,7 @@ class BuildingController extends Controller
     public function index(): JsonResponse
     {
         return response()->json(
-            Building::with('department:id,name,color')->withCount('nodes')->orderBy('name')->get()
+            Building::with(['department:id,name,color', 'sharedDepartments:id,name,color'])->withCount('nodes')->orderBy('name')->get()
         );
     }
 
@@ -39,16 +40,18 @@ class BuildingController extends Controller
         abort_unless($request->user()->isAdmin(), 403);
 
         $validated = $this->validated($request, creating: true);
+        $this->assertOfficeDoors($validated['doors'] ?? null, null);
         // Hours, like doors, are the owning department's to set: an admin sets them only while it has none.
         abort_if(
             ($validated['opening_hours'] ?? null) !== null && ($validated['department_id'] ?? null) !== null, 403,
             self::HOURS_BELONG_TO_DEPARTMENT,
         );
 
-        $building = new Building($validated);
+        $building = new Building(Arr::except($validated, ['shared_department_ids']));
         $this->followOwner($building);
         $building->created_by = $request->user()->id;
         $building->save();
+        $building->sharedDepartments()->sync(array_values(array_diff($validated['shared_department_ids'] ?? [], [(int) $building->department_id])));
 
         return response()->json($this->present($building), 201);
     }
@@ -85,6 +88,9 @@ class BuildingController extends Controller
         // Doors belong to the building's department: its staff manage them, never an admin (a whole-
         // building move still carries the doors along, see below). No department yet: assign one first.
         // School / office label: the admin's (it follows the owning department when there is one).
+        if (! $user->isAdmin() && $request->has('shared_department_ids')) {
+            abort(403, 'Only an admin can share a building with another department.');
+        }
         if (! $user->isAdmin() && $request->has('category') && $request->input('category') !== $building->category) {
             abort(403, 'Only an admin can change whether a building is a school or an office building.');
         }
@@ -110,6 +116,7 @@ class BuildingController extends Controller
         }
 
         $validated = $this->validated($request, creating: false);
+        $this->assertOfficeDoors($validated['doors'] ?? null, $building);
         // Admin moving the building to another department: hand the rooms and
         // routes inside over with it (default), or leave them with the old one.
         $transfer = $request->boolean('transfer_nodes', true);
@@ -121,6 +128,8 @@ class BuildingController extends Controller
             'move_nodes_by.lng' => 'required_with:move_nodes_by|numeric|between:-0.005,0.005',
         ])['move_nodes_by'] ?? null;
         unset($validated['move_nodes_by'], $validated['transfer_nodes']);
+        $sharedWith = $validated['shared_department_ids'] ?? null;
+        unset($validated['shared_department_ids']);
 
         $building->fill($validated);
         $this->followOwner($building);
@@ -152,8 +161,14 @@ class BuildingController extends Controller
         $handOver = $user->isAdmin() && $building->isDirty('department_id') && $transfer;
         $transferred = 0;
 
-        $moved = DB::transaction(function () use ($building, $shift, $handOver, &$transferred) {
+        $moved = DB::transaction(function () use ($building, $shift, $handOver, $sharedWith, &$transferred) {
             $building->save();
+            if ($sharedWith !== null) {
+                // Never "shared" with its own owner.
+                $building->sharedDepartments()->sync(array_values(array_diff(array_map('intval', $sharedWith), [(int) $building->department_id])));
+            }
+            // The rooms of a department sharing the building stay theirs in a handover.
+            $sharing = $building->sharedDepartments()->pluck('departments.id')->all();
 
             if (! $handOver && ! $shift) {
                 return 0;
@@ -161,7 +176,7 @@ class BuildingController extends Controller
 
             $nodes = $building->nodes()->get();
             foreach ($nodes as $node) {
-                if ($handOver && $node->department_id !== $building->department_id) {
+                if ($handOver && $node->department_id !== $building->department_id && ! in_array($node->department_id, $sharing, true)) {
                     $node->department_id = $building->department_id;
                     $transferred++;
                 }
@@ -224,6 +239,23 @@ class BuildingController extends Controller
     /**
      * @return array<string, mixed>
      */
+    /**
+     * A door marked as an office's own must open into a room of this building (a new building has none yet).
+     *
+     * @param  list<array{lat: float, lng: float, width_m?: float, node_id?: int}>|null  $doors
+     */
+    private function assertOfficeDoors(?array $doors, ?Building $building): void
+    {
+        $ids = array_values(array_filter(array_column($doors ?? [], 'node_id')));
+        if ($ids === []) {
+            return;
+        }
+        $rooms = $building?->nodes()->where('type', 'location')->whereIn('id', $ids)->count() ?? 0;
+        if ($rooms !== count($ids)) {
+            throw ValidationException::withMessages(['doors' => ['An office door must open into a room of this building.']]);
+        }
+    }
+
     private function validated(Request $request, bool $creating): array
     {
         $validated = $request->validate($this->rules($creating));
@@ -270,9 +302,14 @@ class BuildingController extends Controller
             'doors.*.lat' => 'required|numeric|between:-90,90',
             'doors.*.lng' => 'required|numeric|between:-180,180',
             'doors.*.width_m' => 'sometimes|nullable|numeric|between:'.BuildingDoors::MIN_DOOR_WIDTH_M.','.BuildingDoors::MAX_DOOR_WIDTH_M,
+            // An office's own outside door: the room (in this building) it opens into.
+            'doors.*.node_id' => 'sometimes|nullable|integer|distinct',
             'source' => ['sometimes', Rule::in(Building::SOURCES)],
             'osm_ref' => 'sometimes|nullable|string|max:64',
             'department_id' => 'sometimes|nullable|exists:departments,id',
+            // Departments sharing the building (two colleges in one): admin only.
+            'shared_department_ids' => 'sometimes|array|max:10',
+            'shared_department_ids.*' => 'integer|distinct|exists:departments,id',
             ...OpeningHours::rules(),
             ...$this->appearanceRules(),
         ];
@@ -340,6 +377,6 @@ class BuildingController extends Controller
      */
     private function present(Building $building): array
     {
-        return $building->load('department:id,name,color')->loadCount('nodes')->toArray();
+        return $building->load(['department:id,name,color', 'sharedDepartments:id,name,color'])->loadCount('nodes')->toArray();
     }
 }

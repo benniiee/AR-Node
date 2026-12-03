@@ -91,6 +91,22 @@ class BuildingDoorsTest extends TestCase
         // The gap a door cuts into its wall is drawn and routed on the phone (src/doors.test.mjs).
     }
 
+    public function test_an_office_door_opens_only_into_a_room_of_its_own_building(): void
+    {
+        $building = $this->building();
+        Sanctum::actingAs($this->staffOf($building));
+        $office = $this->node(0, 22, 'location', 'Scholarship Office', 'inside');
+        $office->update(['building_id' => $building->id]);
+        $elsewhere = $this->node(0, 80, 'location', 'Library');
+
+        $this->putJson("/api/buildings/{$building->id}", ['doors' => [$this->at(0, 20) + ['node_id' => $office->id]]])
+            ->assertOk()
+            ->assertJsonPath('doors.0.node_id', $office->id);
+        $this->putJson("/api/buildings/{$building->id}", ['doors' => [$this->at(0, 20) + ['node_id' => $elsewhere->id]]])
+            ->assertUnprocessable()
+            ->assertInvalid('doors');
+    }
+
     public function test_admins_never_set_doors_even_without_a_department(): void
     {
         $building = $this->building();

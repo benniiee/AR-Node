@@ -13,7 +13,7 @@ import { C, TYPE, PANEL_RADIUS, RADIUS, MAP_ZOOM_CSS, ELEVATION, PILL, TAP } fro
 import { usePresence, useHold, Collapse } from '../motion';
 import { IDLE, TOOL_ADD, TOOL_MOVE, TOOL_PIN, TOOL_WALLS, TOOL_BUILDING, TOOL_PATHWAY, TOOL_BRIDGE, TOOL_AREA, TOOL_AREAS, TOOL_OBJECTS, resolveTool, resolveMode, surfaceFor } from '../toolState';
 import ObjectPalette from './ObjectPalette';
-import { bordersWithGates, pondBarriers, pondFromPoints, objectDefaults, snapGateToWall, snapGateEnd, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
+import { bordersWithGates, objectBarriers, pondFromPoints, objectDefaults, snapGateToWall, snapGateEnd, parkingStallAt, kindLabel as objectKindLabel } from '../campusObjects';
 import CampusEditor, { CAMPUS_EDITOR_CSS } from './CampusEditor';
 import CampusAreaEditor from './CampusAreaEditor';
 import QrSheet from './QrSheet';
@@ -346,7 +346,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
         : campusObjects), [campusObjects, objectDraft]);
     const walls = useMemo(() => bordersWithGates(borders, shownObjects), [borders, shownObjects]);
     // What routes go round: the walls, and the ponds (water, not drawn as walls).
-    const routeWalls = useMemo(() => [...walls, ...pondBarriers(shownObjects)], [walls, shownObjects]);
+    const routeWalls = useMemo(() => [...walls, ...objectBarriers(shownObjects)], [walls, shownObjects]);
     const [campusFilter, setCampusFilter] = useState(() => {
         try { return localStorage.getItem('admin_campus_filter') || 'all'; } catch { return 'all'; }
     });
@@ -476,14 +476,20 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     // admin-only. The server still decides; this only stops offering buttons that would 403.
     const myId = currentUser?.id;
     const myDeptId = currentUser?.department?.id ?? null;
+    const sharedDeptIds = (b) => (b?.shared_departments || []).map((d) => d.id);
     const canEditNode = (node) => {
         // Admins: only nodes on bridges (decks and stair feet); rooms and routes in buildings are the departments'.
         if (isAdmin) return node?.building_id == null && bridges.some((br) => pointInPolygon(+node.latitude, +node.longitude, br.polygon || []));
         if (isOfficeStaff) return node?.manager_id != null && node.manager_id === myId;
-        // Outside buildings: not staff. Inside: the building's department.
-        if (node?.building_id == null) return false;
+        // Outside buildings: not staff. Inside: the building's department, except the rooms of a college it
+        // is shared with, which are that college's alone (Building::managedBy on the server).
+        if (node?.building_id == null || myDeptId === null) return false;
         const b = buildings.find((x) => x.id === node.building_id);
-        return myDeptId !== null && Boolean(b) && (b.department?.id ?? b.department_id) === myDeptId;
+        if (!b) return false;
+        const sharing = sharedDeptIds(b);
+        const nodeDept = node.department?.id ?? node.department_id ?? null;
+        if ((b.department?.id ?? b.department_id) === myDeptId) return nodeDept == null || nodeDept === myDeptId || !sharing.includes(nodeDept);
+        return sharing.includes(myDeptId) && nodeDept === myDeptId;
     };
     const canEditWall = (group) => isAdmin || (group?.created_by != null && group.created_by === myId);
     // Buildings: admins edit every one; department staff edit (move, reshape,
@@ -491,6 +497,8 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     // removing buildings stays admin-only (BuildingController).
     const myDept = currentUser?.department?.id ?? null;
     const canEditBuilding = (b) => isAdmin || (!isOfficeStaff && myDept !== null && (b?.department?.id ?? b?.department_id) === myDept);
+    // A building shared with this account's college (two colleges in one): it places and runs its own rooms there.
+    const sharesBuilding = (b) => !isAdmin && !isOfficeStaff && myDept !== null && sharedDeptIds(b).includes(myDept);
     // "Close now": the building head's (or an admin's) closure of the whole building, until reopened. It
     // overrides the opening hours without changing them (a closure, like the Announcements ones).
     const closedNowWhere = (match) => closures.find((c) => match(c) && c.kind !== 'open' && c.can_manage
@@ -535,9 +543,9 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
     const closeBuildingNow = (b, reason = '') => b && closeNow({ building_id: b.id }, b.short_name || b.name, reason);
     const reopenBuilding = (b) => b && reopen(closedNowOf(b), b.short_name || b.name);
     const [officeCloseReason, setOfficeCloseReason] = useState('');
-    // Where this account may place nodes: admins anywhere; staff only inside
-    // their department's buildings (NodeController enforces the same rule).
-    const ownBuildings = isAdmin ? buildings : buildings.filter(canEditBuilding);
+    // Where this account may place nodes: admins anywhere; staff only inside their department's buildings and
+    // the ones shared with it (NodeController enforces the same rule).
+    const ownBuildings = isAdmin ? buildings : buildings.filter((b) => canEditBuilding(b) || sharesBuilding(b));
     const placeableAt = (lat, lng) => isAdmin || Boolean(buildingAt(ownBuildings, lat, lng));
     const ownNames = ownBuildings.slice(0, 3).map((b) => b.short_name || b.name).join(', ');
     const staffPlaceHint = ownBuildings.length
@@ -3529,7 +3537,7 @@ export default function AdminMap({ currentUser, tab = 'map' }) {
                         setFloor={setManageFloor}
                         canEditNode={canEditNode}
                         // Admins add outdoor nodes; rooms come from the department staff.
-                        canAdd={!isAdmin && canEditBuilding(manageBuilding)}
+                        canAdd={!isAdmin && (canEditBuilding(manageBuilding) || sharesBuilding(manageBuilding))}
                         onAdd={(floor) => addNodeInBuilding(manageBuilding, floor)}
                         onEdit={(n) => window.__editNode?.(n.id)}
                         onRemove={(n) => window.__deleteNode?.(n.id)}

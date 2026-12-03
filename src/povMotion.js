@@ -299,8 +299,9 @@ export function createHeadingListener({ onHeading }) {
         } catch { askedPermission = false; }
     };
 
-    const onGesture = () => {
-        askPermission();
+    const onGesture = (e) => {
+        // Only a click asks: on iPhone, Safari refuses an ask from pointerdown or focus without a prompt.
+        if (e?.type === 'click') askPermission();
         const t = now();
         const silentFor = lastEventAt === 0 ? Infinity : t - lastEventAt;
         const throttle = lastEventAt === 0 ? 500 : 1500;
@@ -316,6 +317,7 @@ export function createHeadingListener({ onHeading }) {
             if (gestureBound) return;
             gestureBound = true;
             window.addEventListener('pointerdown', onGesture, true);
+            window.addEventListener('click', onGesture, true);
             window.addEventListener('focus', onGesture);
         },
         /** Call from a click/tap handler (e.g. the "My location" button). */
@@ -325,6 +327,7 @@ export function createHeadingListener({ onHeading }) {
             if (!gestureBound) return;
             gestureBound = false;
             window.removeEventListener('pointerdown', onGesture, true);
+            window.removeEventListener('click', onGesture, true);
             window.removeEventListener('focus', onGesture);
         },
     };

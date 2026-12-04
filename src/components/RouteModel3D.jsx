@@ -2855,6 +2855,18 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
     // redraw it alone as you walk instead of rebuilding the whole campus.
     const routeGroup = new THREE.Group();
     group.add(routeGroup);
+    // Where a building or tree stands in front of the route, a faint copy shows through it, so the way
+    // is never hidden: drawn only where something nearer already covers it (GreaterDepth), after the
+    // solid scene, and on the same geometry, so the uncovered route is untouched.
+    const seeThrough = (into, mesh, opacity = 0.45) => {
+        const ghost = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({
+            color: mesh.material.color, transparent: true, opacity, depthWrite: false, depthFunc: THREE.GreaterDepth,
+        }));
+        ghost.position.copy(mesh.position);
+        ghost.quaternion.copy(mesh.quaternion);
+        ghost.renderOrder = 10;
+        into.add(ghost);
+    };
     const drawRibbon = (into, pts, routePath) => {
         if (pts.length >= 2) {
             // Each turn rounded off with a short curve (up to 1 m each side), so the ribbon bends smoothly
@@ -2884,7 +2896,9 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             // Blue route with a thin dark edge: the edge tube shows only its back
             // faces, so it outlines the blue tube instead of covering it.
             into.add(new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.3, 10, false), new THREE.MeshBasicMaterial({ color: ROUTE_EDGE, side: THREE.BackSide })));
-            into.add(new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.22, 10, false), new THREE.MeshBasicMaterial({ color: ROUTE })));
+            const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.22, 10, false), new THREE.MeshBasicMaterial({ color: ROUTE }));
+            into.add(tube);
+            seeThrough(into, tube);
             // White chevrons lying on top of the tube, pointing towards the destination: a notched arrowhead
             // built pointing along +Z, so lookAt() aims it along the route.
             const chevGeo = new THREE.BufferGeometry();
@@ -2924,6 +2938,8 @@ export function buildScene(group, { route, buildings, links, pathways = [], brid
             const head = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 14), new THREE.MeshBasicMaterial({ color: GO }));
             head.position.set(end.x, end.y + 1.9, end.z);
             into.add(head);
+            seeThrough(into, pin, 0.6);
+            seeThrough(into, head, 0.6);
             const dest = routePath[routePath.length - 1];
             if (dest?.name) {
                 const label = screenLabel(dest.name, { bg: '#22c55e', fg: '#05230f', icon: 'pin', border: '#ffffff' }, 0.05);

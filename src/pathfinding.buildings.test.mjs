@@ -148,3 +148,27 @@ test('a long street is one straight line: the far corner is a first step even wi
     assert.equal(r.success, true, r.message);
     assert.equal(r.path[1].id, -3000061, `straight to the street's far corner, got ${ids(r)}`);
 });
+
+test('a wall corner drawn against a building gives no way in and out through it', () => {
+    // A shed drawn inside the building's south-west corner: the waypoint off its bent corner lands inside
+    // the building. A step into a building is allowed (going in), so that point was a way straight through.
+    const shed = { group_id: 7, coordinates: [
+        { lat: LAT + dLat(19), lng: LNG + dLng(-16) }, { lat: LAT + dLat(21.5), lng: LNG + dLng(-16) },
+        { lat: LAT + dLat(21.5), lng: LNG + dLng(-13.5) }, { lat: LAT + dLat(19), lng: LNG + dLng(-13.5) },
+        { lat: LAT + dLat(19), lng: LNG + dLng(-16) },
+    ] };
+    // No way round on the west side: the only way past is through the building, which must not be taken.
+    const r = computeRoute(nodes.filter((n) => ![2, 3, 4].includes(n.id)), 9, at(0, 0).latitude, at(0, 0).longitude, 0, [shed], { buildings: [building] });
+    const inside = (r.path || []).filter((p) => p.id !== '__user__' && pointIn(p, building.polygon));
+    assert.deepEqual(inside.map((p) => p.id), [], 'no route point inside the building');
+});
+
+function pointIn(p, poly) {
+    let hit = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+        const a = poly[i];
+        const b = poly[j];
+        if ((a.lat > p.latitude) !== (b.lat > p.latitude) && p.longitude < ((b.lng - a.lng) * (p.latitude - a.lat)) / (b.lat - a.lat) + a.lng) hit = !hit;
+    }
+    return hit;
+}

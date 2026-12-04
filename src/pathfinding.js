@@ -931,8 +931,11 @@ export function computeRoute(nodes, destinationId, userLat, userLng, userElevati
     // options.pathways: every pathway is walkable along its line (pathwayWaypoints).
     const doorNodes = [
         ...doorWaypoints(options.buildings), ...bridgeDoorWaypoints(options.bridges), ...pathwayWaypoints(options.pathways),
-        // Routes turn round the open ends of drawn walls.
-        ...wallEndWaypoints(wallBorders),
+        // Routes turn round the open ends of drawn walls. Not from a point that lands inside a building
+        // (a shed or parking lot drawn against its wall): a step into a building counts as going in by
+        // the door, so a route could go in at that point and walk straight out through the far wall.
+        ...wallEndWaypoints(wallBorders).filter((p) => !(options.buildings || []).some((b) => b && b.status !== 'planned'
+            && Array.isArray(b.polygon) && b.polygon.length >= 3 && pointInPolygon(p.latitude, p.longitude, b.polygon))),
     ];
     const allNodes = nodes;
     const closedBridges = (options.bridges || []).filter((br) => br?.closed && Array.isArray(br.polygon) && br.polygon.length >= 3);

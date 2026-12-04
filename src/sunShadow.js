@@ -73,6 +73,69 @@ export function roofLiftM(heightM) {
 }
 
 /**
+ * Split route lines (arrays of [lat, lng]) into the parts drawn in the open and the parts that pass
+ * behind a building as the 2D map draws it: its roof lifted north (roofLiftM), so its image covers
+ * the ground from the footprint up to the roof. The route is drawn over the buildings, so without
+ * this a path walking behind one looks as if it crossed the roof. `skipIds`: buildings drawn cut
+ * away (the ones the route enters), which hide nothing. Sampled every `stepM` metres.
+ *
+ * @returns {{ open: Array<Array<[number, number]>>, behind: Array<Array<[number, number]>> }}
+ */
+export function splitBehindBuildings(lines, buildings, skipIds = new Set(), stepM = 0.5) {
+    const shapes = [];
+    for (const b of buildings || []) {
+        if (!b || b.status === 'planned' || skipIds.has(b.id) || !Array.isArray(b.polygon) || b.polygon.length < 3) continue;
+        const lift = roofLiftM(buildingHeightM(b)) / 111320;
+        const foot = b.polygon.map((p) => ({ lat: +p.lat, lng: +p.lng }));
+        const roof = foot.map((p) => ({ lat: p.lat + lift, lng: p.lng }));
+        // Each wall swept from the ground up to the roof.
+        const sides = foot.map((p, i) => [p, foot[(i + 1) % foot.length], roof[(i + 1) % foot.length], roof[i]]);
+        const lats = [...foot, ...roof].map((p) => p.lat);
+        const lngs = foot.map((p) => p.lng);
+        shapes.push({ foot, roof, sides, box: [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)] });
+    }
+    const inside = (lat, lng, ring) => {
+        let hit = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+            const a = ring[i];
+            const c = ring[j];
+            if ((a.lat > lat) !== (c.lat > lat) && lng < ((c.lng - a.lng) * (lat - a.lat)) / (c.lat - a.lat) + a.lng) hit = !hit;
+        }
+        return hit;
+    };
+    const hidden = (lat, lng) => shapes.some((s) => lat >= s.box[0] && lat <= s.box[1] && lng >= s.box[2] && lng <= s.box[3]
+        && (inside(lat, lng, s.foot) || inside(lat, lng, s.roof) || s.sides.some((q) => inside(lat, lng, q))));
+    const open = [];
+    const behind = [];
+    for (const line of lines || []) {
+        let run = null;
+        let runHidden = null;
+        // Same side: extend the run; the other side: end the run here and start the next one at the
+        // same point, so the two join without a gap.
+        const add = (pt, h) => {
+            if (run && h === runHidden) { run.push(pt); return; }
+            if (run) run.push(pt);
+            run = [pt];
+            runHidden = h;
+            (h ? behind : open).push(run);
+        };
+        for (let i = 0; i < line.length; i += 1) {
+            const [lat, lng] = line[i];
+            if (i === 0) { add([lat, lng], hidden(lat, lng)); continue; }
+            const [pLat, pLng] = line[i - 1];
+            const n = Math.max(1, Math.ceil(Math.hypot((lat - pLat) * 111320, (lng - pLng) * 111320 * Math.cos(lat * RAD)) / stepM));
+            for (let k = 1; k <= n; k += 1) {
+                const q = [pLat + ((lat - pLat) * k) / n, pLng + ((lng - pLng) * k) / n];
+                const h = hidden(q[0], q[1]);
+                // Along a straight stretch only the turns and the switch points are kept.
+                if (h !== runHidden || k === n) add(q, h);
+            }
+        }
+    }
+    return { open: open.filter((r) => r.length >= 2), behind: behind.filter((r) => r.length >= 2) };
+}
+
+/**
  * Walls that face the viewer. The viewer looks towards `viewDeg` (0 = north,
  * the 2D map's fixed view; the tilted 3D map passes the walking heading), so
  * the roof is lifted that way and the walls whose outward normal points back

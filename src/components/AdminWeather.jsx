@@ -124,6 +124,7 @@ const CSS = `
     .wx-sat { margin: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 14px; align-items: center; }
     .wx-sat img { width: 176px; height: 176px; border-radius: 10px; border: 1px solid ${C.hairline}; image-rendering: pixelated; display: block; }
     .wx-sat figcaption { font-size: ${TYPE.desc}; line-height: 1.5; color: ${C.muted}; display: flex; flex-direction: column; gap: 8px; }
+    .wx-sat-when { color: ${C.text || C.white}; font-variant-numeric: tabular-nums; }
     .wx-sat-scale { height: 8px; border-radius: 4px; background: linear-gradient(to right, rgb(24, 26, 32) 0%, rgb(220, 222, 228) 54%, rgb(80, 200, 255) 61%, rgb(40, 90, 230) 74%, rgb(240, 220, 40) 83%, rgb(230, 60, 40) 91%, rgb(255, 255, 255) 100%); }
     .wx-sat-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
     @media (max-width: 520px) { .wx-sat { grid-template-columns: 1fr; } }
@@ -589,6 +590,10 @@ function RainWhy({ live }) {
     const inputs = live.model_inputs || {};
     const reasons = Array.isArray(live.model_reasons) ? live.model_reasons : [];
     const at = (iso) => (iso ? fmt.clock.format(Date.parse(iso)) : '');
+    const ago = (iso) => {
+        const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+        return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ${min % 60} min ago`;
+    };
     const have = [];
     const missing = [];
     if (inputs.satellite === true) have.push('the satellite'); else if (inputs.satellite === false) missing.push('the satellite (no recent scan, so its stand-in trained without satellite ran)');
@@ -667,8 +672,19 @@ function RainWhy({ live }) {
                         <img src={live.satellite_preview.url} alt="Infrared satellite picture of the clouds within 30 km of campus" loading="lazy" />
                         <figcaption>
                             <span>
-                                What the satellite showed: Himawari-9 infrared at {at(live.satellite_preview.scanned_at)}, north up, about 60 km across.
+                                What the satellite showed: Himawari-9 infrared, north up, about 60 km across.
                                 Campus is the dot, the ring is 10 km. Lighter means colder, higher cloud tops; colours mark tops below -32 °C, the storm clouds.
+                            </span>
+                            <span className="wx-sat-when">
+                                Scan taken {fmt.full.format(Date.parse(live.satellite_preview.scanned_at))} ({ago(live.satellite_preview.scanned_at)})
+                                {live.satellite_preview.updated_at ? ` · picture updated ${at(live.satellite_preview.updated_at)}` : ''}
+                                {live.model_scored_at ? ` · last checked ${at(live.model_scored_at)}` : ''}.
+                            </span>
+                            <span>
+                                Himawari takes a scan every 10 minutes; the picture moves on with the rain model&apos;s 15-minute steps, about every 15 minutes.
+                                {live.satellite_preview.next_at && Date.parse(live.satellite_preview.next_at) > Date.now() - 5 * 60000
+                                    ? ` Next picture about ${at(live.satellite_preview.next_at)}${live.satellite_preview.next_scan_at ? `, showing the ${at(live.satellite_preview.next_scan_at)} scan` : ''}.`
+                                    : ' A newer picture is due now (the next refresh brings it).'}
                             </span>
                             <span className="wx-sat-scale" aria-hidden="true" />
                             <span className="wx-sat-ticks" aria-hidden="true"><span>30 °C</span><span>-32 °C</span><span>-85 °C</span></span>

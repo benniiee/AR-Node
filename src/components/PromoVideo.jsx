@@ -13,7 +13,7 @@ import { C, TYPE, TAP } from '../uiTokens';
  * - Motion over 5 s gets a pause control (docs/frontend/MOTION.md 6.3), which is remembered for the visit.
  */
 // ?v= changes with every re-render, so a browser never keeps playing an old cut.
-const VIDEO_SRC = '/media/arnode-promo.mp4?v=8';
+const VIDEO_SRC = '/media/arnode-promo.mp4?v=9';
 const POSTER_SRC = '/media/arnode-promo-poster.jpg?v=8';
 const WIDE = '(min-width: 900px)';
 

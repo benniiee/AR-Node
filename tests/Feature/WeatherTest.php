@@ -576,6 +576,11 @@ class WeatherTest extends TestCase
         // The infrared picture it read them from, for the admin's explanation.
         $this->assertSame('/storage/weather/satellite.png?v=20261113_0150', $state['satellite_preview']['url']);
         $this->assertSame('2026-11-13T01:50:00+00:00', $state['satellite_preview']['scanned_at']);
+        $this->assertArrayHasKey('updated_at', $state['satellite_preview']);
+        // Read for the 10:00 step, so the next picture comes with the 10:15 step's first refresh (10:20), from
+        // the newest scan online at 10:15: the 10:00 scan (online about 12 minutes after it starts).
+        $this->assertSame('2026-11-13T10:20:00+08:00', $state['satellite_preview']['next_at']);
+        $this->assertSame('2026-11-13T02:00:00+00:00', $state['satellite_preview']['next_scan_at']);
         Process::assertRan(fn ($process): bool => $process->command === ['python', 'satellite.py', 'now', '--at', '2026-11-13T10:00', '--wind-dir', '80', '--preview', storage_path('app/public/weather/satellite.png')]
             && str_ends_with(str_replace('\\', '/', (string) $process->path), '/ml'));
     }

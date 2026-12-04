@@ -9,7 +9,7 @@ import { drawBuildings, drawPathways, bindLabelZoom, drawRouteDirection } from '
 import { startBearing } from '../routeArrows';
 import { inAppBrowser } from '../iphoneCheck';
 import { lowDetail } from '../lowDetail';
-import { sunPosition, STOREY_M } from '../sunShadow';
+import { sunPosition, STOREY_M, splitBehindBuildings } from '../sunShadow';
 import FollowView3D from './FollowView3D';
 import { useSatelliteLayer } from '../useSatellite';
 import { createBuildingLayer, AR_GROUND_Y } from '../arBuildings';
@@ -3677,24 +3677,31 @@ export default function ARView({
         const path = route && Array.isArray(route.path) ? route.path : null;
         if (path && path.length >= 2) {
             const latlngs = path.map((p) => [p.latitude, p.longitude]);
+            // Where the route walks behind a building (its raised image covers that ground), it is drawn
+            // faint and dashed, so it does not look as if it crossed the roof. The buildings it goes into
+            // hide nothing of it.
+            const entered = new Set(path.map((p) => p.building_id).filter((id) => id !== null && id !== undefined));
+            const { open, behind } = splitBehindBuildings([latlngs], dataRef.current.buildings || [], entered);
             if (miniRouteGlowRef.current) {
-                miniRouteGlowRef.current.setLatLngs(latlngs);
+                miniRouteGlowRef.current.setLatLngs(open);
             } else {
-                miniRouteGlowRef.current = L.polyline(latlngs, {
+                miniRouteGlowRef.current = L.polyline(open, {
                     color: ROUTE_CASING, weight: 8, opacity: 0.85, lineJoin: 'round', lineCap: 'round', interactive: false,
                 }).addTo(map);
             }
             if (miniRouteRef.current) {
-                miniRouteRef.current.setLatLngs(latlngs);
+                miniRouteRef.current.setLatLngs(open);
             } else {
-                miniRouteRef.current = L.polyline(latlngs, {
+                miniRouteRef.current = L.polyline(open, {
                     color: C.route, weight: 5, opacity: 0.95, lineJoin: 'round', lineCap: 'round', interactive: false,
                 }).addTo(map);
             }
             // White chevrons along the route, pointing to the destination (the arrow on you is MINI_DIR_ICON).
             if (!miniChevronsRef.current) miniChevronsRef.current = L.layerGroup().addTo(map);
             miniChevronsRef.current.clearLayers();
-            drawRouteDirection(miniChevronsRef.current, [latlngs], { userArrow: false });
+            L.polyline(behind, { color: ROUTE_CASING, weight: 6, opacity: 0.35, lineJoin: 'round', lineCap: 'round', interactive: false }).addTo(miniChevronsRef.current);
+            L.polyline(behind, { color: C.route, weight: 3, opacity: 0.85, dashArray: '6, 7', lineJoin: 'round', lineCap: 'round', interactive: false }).addTo(miniChevronsRef.current);
+            drawRouteDirection(miniChevronsRef.current, open, { userArrow: false });
             const dest = latlngs[latlngs.length - 1];
             if (miniDestRef.current) {
                 miniDestRef.current.setLatLng(dest);

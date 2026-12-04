@@ -29,7 +29,7 @@ import { collectFloors, floorAria, floorOf, floorTag } from '../floors';
 import { drawBuildings, drawBridges, drawPathways, drawShadows, bindLabelZoom, prepareCampusPanes, drawRouteFloors, floorLiftDeg, drawStairs25D, stairRouteLine, drawSkyTint, drawWalls25D, drawCampusObjects, drawRouteDirection, directionArrowIcon, paneLayerGroup } from '../campusLayers';
 import { bordersWithGates, gateBarriers, objectBarriers, walkableGates, searchableGates, gateDestination, parseGateDestination, gateName } from '../campusObjects';
 import { startBearing } from '../routeArrows';
-import { sunPosition, roofLiftM } from '../sunShadow';
+import { sunPosition, roofLiftM, splitBehindBuildings } from '../sunShadow';
 import { closedBuildingIds, summarizeHours, buildingStatus, placeStatusOf, gateStatus, announcements, closedMessage, campusClosed, formatTime } from '../openingHours';
 import { nodePlaceLabel, floorCountLabel, buildingAt, buildingFloors, pointInPolygon, bridgeDeckHeightM, groundPointUnderTap } from '../campusGeometry';
 import { LIST_CSS, bindScrollCue } from './ScrollWindow';
@@ -1508,17 +1508,22 @@ export default function MobileNav({ session = { role: 'visitor' }, onSignOut, on
                     // Two strokes: a dark casing under the blue route line, so it stands out on the light base
                     // map and on the satellite photo. Blue (not red): red means "problem" in this app.
                     const lines = segs.filter((s) => s.length >= 2);
-                    L.polyline(lines, {
+                    // Where the route walks behind a building (its raised image covers that ground), it is
+                    // drawn faint and dashed, so it does not look as if it crossed the roof.
+                    const { open, behind } = splitBehindBuildings(lines, buildings, entered);
+                    L.polyline(behind, { color: ROUTE_CASING, weight: 7, opacity: 0.35, lineJoin: 'round', lineCap: 'round', interactive: false }).addTo(routeLayerRef.current);
+                    L.polyline(behind, { color: C.route, weight: 3.5, opacity: 0.85, dashArray: '6, 7', lineJoin: 'round', lineCap: 'round', interactive: false }).addTo(routeLayerRef.current);
+                    L.polyline(open, {
                         color: ROUTE_CASING, weight: 10, opacity: 0.85,
                         lineJoin: 'round', lineCap: 'round',
                     }).addTo(routeLayerRef.current);
-                    L.polyline(lines, {
+                    L.polyline(open, {
                         color: C.route, weight: 6, opacity: 0.95,
                         lineJoin: 'round', lineCap: 'round',
                     }).addTo(routeLayerRef.current);
                     // Which way to go: white chevrons along the line; your own marker turns into the raised
                     // arrow pointing the way to walk from here (the route starts where you are).
-                    drawRouteDirection(routeLayerRef.current, lines, { userArrow: false });
+                    drawRouteDirection(routeLayerRef.current, open, { userArrow: false });
                     // Only when the line shown starts where you are (not on another floor of a building).
                     const startsHere = effectiveUser && L.latLng(lines[0][0]).distanceTo([effectiveUser.latitude, effectiveUser.longitude]) < 15;
                     setRouteHeading(startsHere ? startBearing(lines[0]) : null);

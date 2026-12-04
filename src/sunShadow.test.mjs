@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sunPosition, shadowOffsetM, shadowRings, buildingHeightM, shadowOpacity, penumbraLayers, shadowColor, MAX_SHADOW_FACTOR, PENUMBRA_FRACTIONS, visibleWalls, roofLiftM, wallLight, skyTint } from './sunShadow.js';
+import { sunPosition, shadowOffsetM, shadowRings, buildingHeightM, shadowOpacity, penumbraLayers, shadowColor, MAX_SHADOW_FACTOR, PENUMBRA_FRACTIONS, visibleWalls, roofLiftM, wallLight, skyTint, splitBehindBuildings } from './sunShadow.js';
 
 // Campus (Zamboanga City), UTC+8. Local solar noon there is ~11:52.
 const LAT = 6.913;
@@ -209,4 +209,23 @@ test('a wall is behind a building when the building stands south of it (the view
     assert.equal(wallBehindBuilding(ll(30, -20), ll(30, 20), [hall]), false, 'beside it');
     assert.equal(wallBehindBuilding(ll(2, 0), ll(12, 0), [{ ...hall, polygon: [ll(0, -40), ll(20, -40), ll(20, 40), ll(0, 40)] }]), true, 'inside a deep building, far from its south side');
     assert.equal(wallBehindBuilding(ll(2, 8), ll(12, 8), [{ ...hall, status: 'planned' }]), false, 'a planned building is not drawn');
+});
+
+test('a route walking behind a building on the 2D map is split off as hidden, one in front stays open', () => {
+    // A 20 m square, two floors (6.4 m, roof drawn 2.9 m north of the footprint).
+    const m = 1 / 111320;
+    const at = (e, n) => [6.913 + n * m, 122.06 + e * m / Math.cos(6.913 * Math.PI / 180)];
+    const square = [at(0, 0), at(20, 0), at(20, 20), at(0, 20)].map(([lat, lng]) => ({ lat, lng }));
+    const buildings = [{ id: 1, status: 'existing', floors: 2, polygon: square }];
+    // In front (south) of it: open. Just north of the wall, under the lifted roof: hidden.
+    const front = splitBehindBuildings([[at(-5, -2), at(25, -2)]], buildings);
+    assert.equal(front.behind.length, 0);
+    const behind = splitBehindBuildings([[at(-5, 21.5), at(25, 21.5)]], buildings);
+    assert.equal(behind.behind.length, 1);
+    assert.equal(behind.open.length, 2);
+    // The three pieces meet end to end.
+    assert.deepEqual(behind.open[0][behind.open[0].length - 1], behind.behind[0][0]);
+    // Far enough north, past the roof: open again. A building the route enters hides nothing.
+    assert.equal(splitBehindBuildings([[at(-5, 24), at(25, 24)]], buildings).behind.length, 0);
+    assert.equal(splitBehindBuildings([[at(-5, 21.5), at(25, 21.5)]], buildings, new Set([1])).behind.length, 0);
 });

@@ -54,6 +54,15 @@ class WeatherService
     /** The scan shown in the satellite picture this refresh wrote (UTC, YYYYMMDD_HHMM), or null. */
     private ?string $satellitePreview = null;
 
+    /** The 15-minute step (local, Y-m-d\TH:i) the satellite was read for this refresh, or null. */
+    private ?string $satelliteStep = null;
+
+    /** Minutes between refreshes (the weather:refresh schedule in routes/console.php). */
+    private const REFRESH_EVERY_MIN = 10;
+
+    /** A scan's campus strip is online this long after the scan starts (ml/satellite.py LAG_MIN). */
+    private const SCAN_LAG_MIN = 12;
+
     /**
      * The current campus weather state.
      *
@@ -535,6 +544,10 @@ class WeatherService
             $usedSatellite && $this->satellitePreview !== null ? ['satellite_preview' => [
                 'url' => '/storage/weather/satellite.png?v='.$this->satellitePreview,
                 'scanned_at' => Carbon::createFromFormat('Ymd_Hi', $this->satellitePreview, 'UTC')->toIso8601String(),
+                // When the picture was downloaded and drawn (it is redrawn only for a newer scan).
+                'updated_at' => is_file($picture = storage_path('app/public/weather/satellite.png'))
+                    ? Carbon::createFromTimestamp(filemtime($picture))->toIso8601String() : null,
+                ...$this->nextSatellitePicture(),
             ]] : [],
             // NOAA and JMA ask for attribution of Himawari data (registry.opendata.aws/noaa-himawari).
             $usedSatellite ? ['attribution' => ($state['attribution'] ?? self::ATTRIBUTION).'; '.self::SATELLITE_ATTRIBUTION] : [],
@@ -610,9 +623,31 @@ class WeatherService
             return null;
         }
 
+        $this->satelliteStep = $arguments['at'];
         $this->satellitePreview = preg_match('/^\d{8}_\d{4}$/', (string) ($answer['preview'] ?? '')) === 1 ? $answer['preview'] : null;
 
         return array_map('floatval', array_filter($answer['features'], 'is_numeric'));
+    }
+
+    /**
+     * When the picture changes next: the satellite is read for the model's 15-minute step, so the next
+     * step's first refresh (they run every REFRESH_EVERY_MIN) shows the newest scan online at that step.
+     *
+     * @return array{next_at?: string, next_scan_at?: string}
+     */
+    private function nextSatellitePicture(): array
+    {
+        if ($this->satelliteStep === null) {
+            return [];
+        }
+        $step = Carbon::createFromFormat('Y-m-d\TH:i', $this->satelliteStep, 'Asia/Manila')->addMinutes(15);
+        $refresh = $step->copy()->addMinutes((self::REFRESH_EVERY_MIN - $step->minute % self::REFRESH_EVERY_MIN) % self::REFRESH_EVERY_MIN);
+        $scan = $step->copy()->subMinutes(self::SCAN_LAG_MIN);
+
+        return [
+            'next_at' => $refresh->toIso8601String(),
+            'next_scan_at' => $scan->setTime($scan->hour, intdiv($scan->minute, 10) * 10)->utc()->toIso8601String(),
+        ];
     }
 
     /**
